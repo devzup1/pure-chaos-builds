@@ -41,13 +41,17 @@ func clear():
 	watch.clear()
 	halo.clear()
 	wind.clear()
-	flying_chunk=false
-	hunk.clear()
+	if flying_chunk:slab_drop(false)
+	wind_time=0.
+	intensity=0.
+	vacuum=0.
+	volley_time=0.
+	constellated=false
 
 ## Anything that can be hit. The boss can be struck, never held.
 func _foe(a):return _ok(a) or a and a.kind=="boss" and !a.world_hold
 func _ok(a):
-	return a and a.kind!="boss" and !a.broken and a.visible and !a.world_hold and !a.grappled and a!=p.grab and a!=p.host
+	return a and a.kind!="boss" and !a.broken and a.visible and !a.world_hold and !a.sinking and !a.grappled and a!=p.grab and a!=p.host
 
 func weather(id):
 	var src=p.mana()

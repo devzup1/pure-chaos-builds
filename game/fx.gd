@@ -248,11 +248,19 @@ func surge(pos:Vector3,radius:float):
 		mote(base+way*radius*.2,way*radius*randf_range(1.6,3.)+Vector3.UP*randf_range(.6,3.),.2,randf_range(.4,.9),CRIMSON.lerp(GOLD,randf()*.6),4.)
 
 # Dust and smoke. size grows to twice its start; heat 1 is flame, cooling to smoke.
-func puff(pos:Vector3,vel:Vector3,size:float,life:float,tint=Color(.62,.58,.53),alpha=.6,heat=0.):
-	_spawn(puffs,Transform3D(vel,Vector3(time,life,size),Vector3(heat,alpha,randf()),pos),tint,life)
+func puff(pos:Vector3,vel:Vector3,size:float,life:float,tint=Color(.62,.58,.53),alpha=.6,heat=0.,initial_age:=0.):
+	_spawn(puffs,Transform3D(vel,Vector3(time-initial_age,life,size),Vector3(heat,alpha,randf()),pos),tint,life-initial_age)
 
 var stage=null # Transform3D of a scene's subject, looking down -z at the camera
 var _owed:=0.
+var _shot_start:=-1.
+
+## Only the smoke already in flight as the camera cuts in can mask the subject.
+func frame_subject(head:Vector3,centre:Vector3):
+	if _shot_start<0.:_shot_start=time
+	haze_look.set_shader_parameter("shot",Vector4(head.x,head.y,head.z,_shot_start))
+	haze_look.set_shader_parameter("shot_centre",centre)
+
 ## Dust in a scene stays behind its subject. Gives [place, velocity], or nothing for a puff the film would only see as a veil.
 func _staged(pos:Vector3,vel:Vector3,size:float)->Array:
 	if stage==null:return [pos,vel]
@@ -400,6 +408,9 @@ func start(dt:float):
 			if j%4==2 and (!_busy or j%8==2):flash(pts[j],b[1]*13.,b[2],live*.8)
 
 func finish():
+	if _shot_start>=0. and stage==null:
+		_shot_start=-1.
+		haze_look.set_shader_parameter("shot",Vector4(0.,0.,0.,-1.))
 	if blind:return
 	_threads.visible_instance_count=_thread_count
 	_ribbons.visible_instance_count=_ribbon_count
@@ -547,6 +558,12 @@ func hands(hero,dt:float,power:float,flight:bool,speed:float,awakened:bool,shiel
 			ring(center,1.53,Vector3(sin(time+i*2.),.65,cos(time+i*2.)),.011,CRIMSON,.64)
 	if awakened:
 		ring(center-Vector3.UP*.95,1.26,Vector3.UP,.02,GOLD,.9,true)
+		for i in 3:
+			var az=time*3.+i*2.09
+			var pos=center+Vector3(cos(az),sin(az*2.)*.74,sin(az))*.98
+			if randf()<dt*25.:mote(pos,Vector3.UP*1.65,.18,.58,GOLD)
+			flash(pos,.48,GOLD,.65)
+	if awakened and flight:
 		# Two pairs of burning wings rise from her shoulders and sweep back with speed.
 		var back=hero.global_basis.orthonormalized()
 		var sweep=clampf(speed/40.,0.,1.)
@@ -559,8 +576,3 @@ func hands(hero,dt:float,power:float,flight:bool,speed:float,awakened:bool,shiel
 				var u=j/8.
 				pts.append(center+back*Vector3(s*(.13+1.5*u*(1.-.5*sweep)),.32+high*(1.25*sin(u*2.1)+beat*u)-u*u*.7,.16+.35*u+1.5*u*sweep+.07*sin(time*5.-u*7.+i)))
 			ribbon(pts,.3*high+.05,CRIMSON if i<2 else GOLD,.85)
-		for i in 3:
-			var az=time*3.+i*2.09
-			var pos=center+Vector3(cos(az),sin(az*2.)*.74,sin(az))*.98
-			if randf()<dt*25.:mote(pos,Vector3.UP*1.65,.18,.58,GOLD)
-			flash(pos,.48,GOLD,.65)

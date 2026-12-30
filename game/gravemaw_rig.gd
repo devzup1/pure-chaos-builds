@@ -228,6 +228,7 @@ func animate(dt:float):
 	for i in Moves.BONES:_shown[i]=_pose[i]
 	_shown_hip=_hip
 	# ---- what the moment adds: her place, and the last blow
+	if clip=="storm":_draw_power()
 	_look=lerpf(_look,1. if clip in ["","throw","rush","hook","land","ram"] and not hold in ["flat","thrown","kneel","stagger","burn"] else 0.,1.-exp(-dt*9.))
 	for j in JOINTS:
 		var w:float=JOINTS[j][1]
@@ -253,6 +254,19 @@ func _blend(name_:String,weight:float,top:int):
 ## Turns a joint further, in degrees about the axes it has when he stands straight.
 func _add(i:int,e:Vector3):
 	_pose[i]=(_pose[i]*(frames[i].transposed()*Basis.from_euler(e*(PI/180.))*frames[i]).get_rotation_quaternion()).normalized()
+
+## Pull the energy in with the chest leading each sweep. The hands follow
+## a beat later, accelerating into the final clap rather than hanging open.
+func _draw_power():
+	var t:=maxf(0.,time-.8)
+	var phase:=TAU*(.48*t+.018*t*t)
+	var weight:=smoothstep(0.,.5,t)
+	var pull:=.5+.5*sin(phase-.7)
+	_add(14,Vector3(-7.*sin(phase),3.*cos(phase),0.)*weight)
+	for side in [1,-1]:
+		var upper:=19 if side==1 else 43
+		_add(upper,Vector3(10.*cos(phase-.7),side*14.*pull,side*19.*pull)*weight)
+		_add(upper+1,Vector3(8.*sin(phase-1.1),0.,side*14.*pull)*weight)
 
 ## A knock travels through the body from the hips outward.
 func jar(push:Vector3):

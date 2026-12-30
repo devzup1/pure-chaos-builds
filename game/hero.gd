@@ -496,6 +496,17 @@ func settle():
 	stunt=""
 	_flip=0.
 
+func reset_after_fall():
+	reset_dive()
+	_stunt_w=0.
+	motion.stunt.clear()
+	motion.stunt_w=0.
+	motion.flip=0.
+	motion.airtime=0.
+	motion.landing=1.
+	_shot=1.
+	aimed=0.
+
 func _stunts(dt:float):
 	_stunt_t+=dt
 	_stunt_w=move_toward(_stunt_w,1. if stunt!="" else 0.,dt*(11. if stunt!="" else 4.6))

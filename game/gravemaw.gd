@@ -7,6 +7,8 @@ const DEFEATED:Texture2D=preload("res://assets/gamma/hulk_defeated.png")
 const DEFEATED_REGION:=Rect2(0,146,2172,462)
 const FULL:=1560.
 const PULL:=26.              # gravity on its own body
+const BOUNCES:=3
+const SLIDE_DRAG:=24.        # lose horizontal speed on the ground, in m/s²
 const ROCK:=82.              # metres per second. The wind-up is the warning, not the flight
 const HEAVY:=74.             # a car
 const REACH:=62.             # further than this he comes for her instead of waiting
@@ -17,7 +19,7 @@ const BULK:=1.15             # his size against the model as it was animated
 const CORE:=Vector3(0.,2.5*BULK,0.)
 const REVEAL:=5.9            # Banner is gone and the music hits
 const SMASH:=3.04            # the fists land, on the second word
-const SMASH_REACH:=27.
+const SMASH_REACH:=38.
 const TRACK:=8.              # metres per second he can bend a jump towards her
 const ROAR:=8.55             # the roar begins
 const CLAP:=13.05            # the palms meet
@@ -70,6 +72,9 @@ var _swell:=1.               # and where that spring is heading
 var _blasts:=[]              # destruction still to spread: [seconds left, middle, radius, force]
 var _side:=1.
 var _spot:=Vector3.ZERO      # where the hero stands in the last scene
+var _hulk_start:=Vector3.INF
+var _wanda_start:=Vector3.INF
+var _wanda_flying:=false
 var rng:=RandomNumberGenerator.new()
 
 func setup(main):
@@ -115,6 +120,7 @@ func _build():
 	hide()
 
 func hide():
+	if scene=="arrive":g.hero.visible=true
 	if scene!="":g.magic.cinema=0.
 	if banner:banner.hide()
 	if wall:wall.visible=false
@@ -238,24 +244,40 @@ func arrive():
 	if on:return
 	if !unit:_build()
 	_stage_site(g.body.position)
-	on=true
+	_prepare_fight()
 	scene="arrive"
-	time=0.
-	_step=0
 	filmed=true
-	life=FULL
 	shown=0.
-	poise=0.
-	lean=0.
-	vel=Vector3.ZERO
-	_seen=Vector3.ZERO
-	_turned=Vector3.ZERO
-	_go("idle")
-	grounded=true
 	unit.visible=false
 	unit.world_hold=AWAY
-	unit.damage_cd=0.
 	rig.begin_arrival()
+	_size=.5
+	_size_v=0.
+	_swell=.53
+	banner.pose(0.)
+	_free_hero()
+	g.magic.cinema_length=ARRIVE
+	g.magic.cinema=ARRIVE
+
+func _prepare_fight():
+	on=true
+	time=0.
+	_step=0
+	life=FULL
+	poise=0.
+	soaked=0.
+	drags=false
+	last=""
+	lean=0.
+	vel=Vector3.ZERO
+	unit.vel=Vector3.ZERO
+	_seen=Vector3.ZERO
+	_turned=Vector3.ZERO
+	_shove=0.
+	_carve=0.
+	_go("idle")
+	grounded=true
+	unit.damage_cd=0.
 	rig.pace=0.
 	rig.gaze=Vector2.ZERO
 	rig.rage=0.
@@ -263,15 +285,8 @@ func arrive():
 	rig.flash=0.
 	rig.dissolve=0.
 	rig.transform=Transform3D.IDENTITY
-	_size=.5
-	_size_v=0.
-	_swell=.53
 	_blasts.clear()
-	banner.pose(0.)
-	_free_hero()
 	wrath.clear()
-	g.magic.cinema_length=ARRIVE
-	g.magic.cinema=ARRIVE
 
 ## Spells, wheel, hosts and grips end where a scene begins.
 func _free_hero():
@@ -348,18 +363,57 @@ func _arrival(dt:float):
 	if _due(9,CLAP-Rig.BEATS.clap[0]):rig.play("clap")
 	if time>=ARRIVE:
 		rig.end_arrival()
-		g.wanted.stand_down()
-		g.wanted.shells.clear()
-		wall.visible=false
-		scene=""
-		unit.world_hold=0
-		unit.hostile=true
-		unit.set_meta("hostile",true)
-		rest=1.4
-		g.safe=1.2
-		g.camera_cut=true
-		g.magic.cinema=0.
-		g.face((core()-g.body.position).normalized())
+		_hulk_start=unit.position
+		_wanda_start=g.body.position
+		_wanda_flying=g.flying
+		_begin_combat()
+
+func _begin_combat():
+	g.wanted.stand_down()
+	g.wanted.shells.clear()
+	wall.visible=false
+	scene=""
+	g.hero.visible=true
+	unit.visible=true
+	unit.world_hold=0
+	unit.hostile=true
+	unit.set_meta("hostile",true)
+	rest=1.4
+	g.safe=1.2
+	g.camera_cut=true
+	g.magic.cinema=0.
+	g.face((core()-g.body.position).normalized())
+
+## Replay the fight in the live district, after the entrance has finished.
+func retry():
+	var cars:=thrown.map(func(row):return row[0])
+	if carrying and item:cars.append(item)
+	hide()
+	for car in cars:
+		if !is_instance_valid(car) or car.broken or car.sinking or car.world_hold:continue
+		car.vel=Vector3.ZERO
+		car.flung=-9.
+		car.free_fall=true
+	_prepare_fight()
+	shown=1.
+	filmed=false
+	# An encounter started directly in combat has no filmed opening.
+	if _hulk_start==Vector3.INF:
+		_hulk_start=_ashore(unit.position)
+		_wanda_start=_ashore(_hulk_start+Vector3.BACK*24.)
+	unit.position=_hulk_start
+	unit.position.y=_floor(unit.position)
+	g.body.position=_wanda_start
+	# Probe with the same capsule and supports she walks on. If the roof
+	# collapsed, let her hover over the gap at the original height.
+	g.contacts.refresh(g,_wanda_start,Vector3.DOWN*.5)
+	g.flying=_wanda_flying or !g.body.test_move(g.body.global_transform,Vector3.DOWN*.5)
+	g.flight_time=.5 if g.flying else 0.
+	yaw=g.pop._yaw(((g.body.position-unit.position)*FLAT).normalized())
+	unit.rotation=Vector3(0.,yaw,0.)
+	rig.aloft=false
+	rig.snap_to("stand")
+	_begin_combat()
 
 ## Destruction that spreads outward from a point, ring by ring. The rows: seconds, metres, force.
 func _quake(at:Vector3,rings:Array,boom:float):
@@ -436,6 +490,7 @@ func _clear_street():
 	g.fx.spire(unit.position,3.4,24.,GAMMA,1.3)
 	g.fx.burst(at,17.,GAMMA,0,1.)
 	_throw_out(unit.position,44.,46.)
+	_break_fittings(unit.position,31.*1.9)
 	g.fx.kick=.5
 	g.sound.cue("collapse",at,1.,.72)
 	g.sound.cue("blast",at,1.,.6)
@@ -451,6 +506,31 @@ func _clear_street():
 			a.vel+=(a.position-unit.position).normalized()*46.
 			a.strength=0.
 	g.wanted.shells.clear()
+
+## The clap reaches as far as the trees. Break the smaller street fittings
+## on that front without widening the damage to the buildings behind them.
+func _break_fittings(at:Vector3,reach:float):
+	var city=g.city
+	var kit=city.kit
+	# Signal masts and park lamps are built from rigid city pieces.
+	for s in city._lookup(at,reach):
+		if s.lost or !s.shells.is_empty() or s.pieces.is_empty():continue
+		if s.pieces[0].mm.mesh!=city._meshes[city.POLE]:continue
+		for p in s.pieces:city._add_chips(at,p.xf.origin,p.tone,1,40.)
+		city._collapse(s,at,40.)
+	# Fittings near Wanda have a population proxy. Keep unbound ones in
+	# the same repairable state, including lamps outside the proxy pool.
+	for it in kit.near(at,reach):
+		if it.owner or it.gone or it.sinking or kit._tree[it.kind]:continue
+		if it.link:
+			g.pop.shatter(it.link)
+			continue
+		kit.pry(it)
+		it.gone=true
+		it.shattered=true
+		var point:Vector3=it.xf.origin+Vector3.UP*.5
+		kit.contact(it,point,.64)
+		city._add_chips(at,point,Color(.24,.23,.22),5,40.)
 
 # ---- each frame ----
 
@@ -483,7 +563,9 @@ func tick(dt:float):
 	if !on:return
 	unit.rotation=Vector3(0.,yaw,0.)
 	# thrown over, it turns about its middle and comes to rest on its back
-	var low:=lerpf(CORE.y,1.2*BULK,clampf(lean/1.45,0.,1.) if state!="hurled" else 0.)
+	var recline:=clampf(lean/1.45,0.,1.)
+	if state=="hurled":recline=smoothstep(0.,.42,clock-plan.get("first_contact",clock))
+	var low:=lerpf(CORE.y,1.2*BULK,recline)
 	rig.transform=Transform3D(Basis(Vector3.RIGHT,lean)*BULK,Vector3.UP*low)*Transform3D(Basis.IDENTITY,-CORE/BULK)
 	if scene=="":rig.rage=lerpf(rig.rage,.25+.55*_fury(),1.-exp(-dt*3.))
 	if scene=="arrive":
@@ -582,6 +664,11 @@ func _think(dt:float):
 	match state:
 		"idle":
 			_face(dt,here+Vector3.UP)
+			# A pier supports his feet but is outside the safe walking area.
+			# Jump over the parapet before trying to chase or fetch a car.
+			if _dry(unit.position)<7. and !rig.busy():
+				_return_to_shore()
+				return
 			if plan.has("next") and !rig.busy():
 				attack(plan.next)
 				return
@@ -597,12 +684,19 @@ func _think(dt:float):
 			_walk(dt,way,4.6)
 			if rest<=0. and !rig.busy() and !Loading_up():_choose(to,far)
 		"throw":
+			# A car can be destroyed, grabbed or sent flying during the wind-up.
+			# Get back into the fight instead of finishing a throw with empty hands.
+			if item and (!is_instance_valid(item) or item.broken or !item.visible or item.sinking or
+					(item.world_hold!=4 if carrying else (item.world_hold!=0 or item.free_fall or g.magic.grab==item))):
+				_drop()
+				_done(.2)
+				return
 			if clock<1.6:_face(dt,_ahead(.45),6.)
 			_walk(dt,Vector3.ZERO,0.)
 			_carry()
 			if !rig.busy() and clock>1.9:_done(.8)
 		"fetch":
-			if !item or item.broken or !item.visible or item.world_hold or clock>3.6:
+			if !is_instance_valid(item) or item.broken or !item.visible or item.sinking or item.world_hold or item.free_fall or g.magic.grab==item or clock>3.6:
 				item=null
 				_done(.2)
 				return
@@ -646,6 +740,7 @@ func _think(dt:float):
 		"hurled":_tumble(dt)
 		"sunk":_sunk(dt)
 		"down":
+			if plan.slide!=Vector3.ZERO:_slide(dt)
 			unit.position.y=lerpf(unit.position.y,_floor(unit.position),1.-exp(-dt*14.))
 			if clock>.95 and rig.hold=="flat":rig.play("rise")
 			if clock>.95:lean=1.45*(1.-Rig.bezier(clampf((clock-.95)/.9,0.,1.),Rig.EASE.io))
@@ -702,6 +797,9 @@ func attack(kind:String,car=null):
 	last=kind
 	match kind:
 		"rock":
+			if _spare.is_empty():
+				_done(.2)
+				return
 			item=null
 			_go("throw")
 			rig.play("throw")
@@ -740,7 +838,7 @@ func _near_car():
 	var best=null
 	var near:=30.*30.
 	for a in g.pop.cars:
-		if !a.visible or a.broken or a.world_hold or a.free_fall or a.buoyancy>0. or a.grappled or a==g.magic.grab or a.model=="tank" or a.length>6.6:continue
+		if !a.visible or a.broken or a.sinking or a.world_hold or a.free_fall or a.buoyancy>0. or a.grappled or a==g.magic.grab or a.model=="tank" or a.length>6.6:continue
 		var d:float=a.position.distance_squared_to(unit.position)
 		if d<near and absf(a.position.y-unit.position.y)<2. and !g.trace(core(),a.position+Vector3.UP):
 			near=d
@@ -879,10 +977,6 @@ func _hands()->Vector3:return (rig.palm(true)+rig.palm(false))*.5
 func _carry():
 	var at:=_hands()+Vector3.UP*.7
 	if item and carrying:
-		if !is_instance_valid(item) or item.broken:
-			item=null
-			carrying=false
-			return
 		item.transform=Transform3D(Basis(Vector3.UP,yaw+PI*.5),at-Vector3.UP*item.height*.4)
 		item.position-=item.hull_offset # a wreck is drawn away from where it stands
 	elif carrying and plan.has("rock"):
@@ -1083,10 +1177,10 @@ func _air_step(dt:float)->bool:
 		return true
 	return false
 
-## Coming down from a jump no building stops him: roof, floors and walls give way until he is in the street.
-## A jump that begins inside one goes out the same way.
+## A normal leap breaks through the building on the way up as well as down.
+## A deliberate wall grab and the return from the bay have their own paths.
 func _crashing()->bool:
-	return state in ["leap","dive"] and !plan.has("wall") and !plan.has("shore") and (vel.y<0. or g.city.under_roof(unit.position))
+	return !plan.has("wall") and !plan.has("shore") and (state=="leap" or state=="dive" and (vel.y<0. or g.city.under_roof(unit.position)))
 
 func _smash(at:Vector3,normal:Vector3):
 	plan.walls=plan.get("walls",0)+1
@@ -1130,10 +1224,13 @@ func _sunk(dt:float):
 	if clock<1.7:return
 	unit.visible=true
 	unit.world_hold=0
-	plan={shore=true,at=_ashore(unit.position)}
 	g.sea.plunge(top,3.)
 	g.sound.hulk_line("roar",1.4,1.05,5.)
-	_spring(plan.at)
+	_return_to_shore()
+
+func _return_to_shore():
+	plan={shore=true}
+	_spring(_ashore(unit.position))
 
 ## The middle of the road that runs along the water, across from this point.
 func _ashore(p:Vector3)->Vector3:
@@ -1146,8 +1243,22 @@ func _land():
 	var hard:=absf(vel.y)
 	var was:=state
 	var before:=plan
-	grounded=true
 	var at:=unit.position+Vector3.UP*.2
+	if was=="hurled" and !plan.has("soft") and plan.get("bounces",0)<BOUNCES:
+		var count:int=plan.get("bounces",0)
+		plan.bounces=count+1
+		var lift:=clampf(hard*.6,6.,9.) if count==0 else maxf(3.4,hard*.7)
+		vel=vel*FLAT*.66+Vector3.UP*lift
+		unit.position.y+=.06
+		g.fx.wave(at,6.-count,GAMMA,.36)
+		g.fx.dust(at,3.-count*.6,5-count)
+		g.sound.cue("land",at,.86-.17*count,.65+.08*count)
+		rig.jar(Vector3.DOWN*hard*.4)
+		if count==0:
+			plan.first_contact=clock
+			g.city.damage(at,3.,22.)
+		return
+	grounded=true
 	g.fx.wave(at,10.,GAMMA,.6)
 	g.fx.dust(at,5.,9)
 	g.sound.cue("blast",at,.75,.62)
@@ -1161,7 +1272,8 @@ func _land():
 			vel=Vector3.ZERO
 			rig.play("land")
 			return
-		plan.slide=vel*FLAT
+		plan.slide=(vel*FLAT).limit_length(18.)
+		vel=Vector3.ZERO
 		_go("down",plan)
 		lean=1.45
 		rig.rest("flat",.12)
@@ -1180,6 +1292,19 @@ func _land():
 	rest=.3
 	plan={next="quake"} if was=="leap" and before.get("hit")=="smash" else {}
 	if before.has("shore"):poise=4.
+
+## The last impact leaves him sliding on his back. A wall or the edge of
+## the quay stops the slide; on open pavement it dies away before he rises.
+func _slide(dt:float):
+	var movement:Vector3=plan.slide*dt
+	var next:=unit.position+movement
+	var low:=unit.position+Vector3.UP*.7
+	if _dry(next)<7. or g.trace(low,low+movement+movement.normalized()*1.5) or absf(_floor(next)-unit.position.y)>.5:
+		plan.slide=Vector3.ZERO
+		return
+	unit.position=next
+	plan.slide=plan.slide.move_toward(Vector3.ZERO,SLIDE_DRAG*dt)
+	if rng.randf()<dt*22.:g.fx.dust(unit.position+Vector3.UP*.1,1.2,1)
 
 # ---- the grab ----
 
@@ -1460,9 +1585,9 @@ func throw_back(push:Vector3):
 	g.punch=maxf(g.punch,3.)
 
 func _drop():
-	if item and is_instance_valid(item) and carrying:
+	if carrying and is_instance_valid(item) and item.world_hold==4:
 		item.world_hold=0
-		g.pop.impulse(item,Vector3.UP*4.)
+		if !item.broken and !item.sinking:g.pop.impulse(item,Vector3.UP*4.)
 	item=null
 	if plan.has("rock"):rocks.append([plan.rock,Vector3.UP*3.,3.])
 	plan.erase("rock")
@@ -1470,9 +1595,12 @@ func _drop():
 
 func _tumble(dt:float):
 	# between the walls of a building he keeps going level instead of dropping on its floor
-	vel.y-=PULL*(.12 if plan.get("walls",0)>0 and g.city.under_roof(unit.position) else 1.)*dt
+	vel.y-=PULL*(.12 if !plan.has("bounces") and plan.get("walls",0)>0 and g.city.under_roof(unit.position) else 1.)*dt
 	if !plan.has("soft"):
-		lean=fposmod(lean+dt*7.5,TAU)
+		if plan.has("bounces"):
+			# Settle onto his back, rocking a little on each impact.
+			lean=lerp_angle(lean,1.45+vel.y*.04,1.-exp(-dt*10.))
+		else:lean=fposmod(lean+dt*7.5,TAU)
 		if rng.randf()<dt*60.:g.fx.puff(core(),vel*.1,.8,.9,Color(.5,.47,.43),.5)
 	_air_step(dt)
 
@@ -1553,7 +1681,7 @@ func _beat(clip:String,number:int):
 			_throw_out(at,SMASH_REACH+4.,46.)
 			g.city.kit.fell(at,SMASH_REACH+6.,40.)
 			g.fx.spire(at,4.,19.,GAMMA,1.1)
-			for i in 3:g.fx.wave(at,14.+i*8.,GAMMA,.5+.2*i)
+			for i in 3:g.fx.wave(at,lerpf(14.,SMASH_REACH,i*.5),GAMMA,.5+.2*i)
 			for i in 7:
 				var way:=Vector3.RIGHT.rotated(Vector3.UP,i*TAU/7.+rng.randf()*.5)
 				g.fx.lightning(at,at+way*rng.randf_range(7.,14.),.1,GAMMA,.4)
@@ -1782,6 +1910,12 @@ func film(cam:Camera3D):
 	if eye.distance_squared_to(look)>.01:cam.look_at(look)
 	cam.rotate_object_local(Vector3.BACK,roll)
 	cam.fov=view+g.punch
+	if scene=="arrive":
+		var head:Vector3=banner.head() if time<5.96 else rig.face()
+		g.city.kit.frame_subject(head,look)
+		var body:=AABB(g.hero.global_position-Vector3(.6,.1,.6),Vector3(1.2,2.5,1.2))
+		g.hero.visible=!g.city.kit.covers_subject(eye,body)
+		g.fx.frame_subject(head,look)
 
 # ---- lettering ----
 

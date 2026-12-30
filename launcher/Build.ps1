@@ -26,6 +26,7 @@ $arguments = @(
     (Join-Path $PSScriptRoot 'Package.cs')
     (Join-Path $PSScriptRoot 'Installer.cs')
     (Join-Path $PSScriptRoot 'UpdatePage.cs')
+    (Join-Path $PSScriptRoot 'ChangelogPage.cs')
     (Join-Path $PSScriptRoot 'UpdateController.cs')
 )
 & $compiler @arguments

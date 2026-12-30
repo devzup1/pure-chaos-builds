@@ -8,7 +8,7 @@ var sampler:=RID()
 var dispatches:=0
 var blocked:=false
 var playing:=false
-var shutter:=.24
+var shutter:=.285
 const COMPUTE:="""
 #version 450
 layout(local_size_x=8,local_size_y=8) in;
@@ -112,7 +112,7 @@ func _dispatch(source:RID,motion:RID,depth:RID,dst:RID,size:Vector2i,amount:floa
 		u.add_id(id)
 		uniforms.append(u)
 	var set_id:=UniformSetCacheRD.get_cache(shader,0,uniforms)
-	var push:=PackedFloat32Array([1./size.x,1./size.y,amount,3.8*size.y/1080.]).to_byte_array()
+	var push:=PackedFloat32Array([1./size.x,1./size.y,amount,4.5*size.y/1080.]).to_byte_array()
 	var list:=rd.compute_list_begin()
 	rd.compute_list_bind_compute_pipeline(list,pipeline)
 	rd.compute_list_bind_uniform_set(list,set_id,0)

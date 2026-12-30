@@ -24,6 +24,11 @@ var _count_due:=0.
 var _officers:=[]
 var _vehicles:=[]
 var _aim_bias:={}  # one offset for the whole tank warning, including the shot
+var seen:=false
+var _out_of_sight:=0.
+var _last_sighting:=Vector3.ZERO
+var _search_center:=Vector3.ZERO
+var _search_time:=0.
 var due:=0.
 var rng:=RandomNumberGenerator.new()
 var boss=preload("res://gravemaw.gd").new()
@@ -43,6 +48,9 @@ const FOOT_GAP:=.15 # leave room between shots even when a whole squad has a cle
 const RING:=Vector3(0.,1.57,-.383)  # tank turret
 const PIN:=Vector3(-.005,1.882,-1.275)-RING
 const FLAT:=Vector3(1.,0.,1.)
+const SIGHT_HALF_ANGLE:=deg_to_rad(50.)
+const SIGHT_COS:=cos(SIGHT_HALF_ANGLE)
+const LOST_SIGHT_DELAY:=5. # uninterrupted seconds outside every active field of view
 const AWAY=9 # world_hold of a helicopter that is not here, so no spell can touch it
 # main rotor, tail rotor, hits it can take, height of the middle
 const AIR={police=["heli_police",Vector3(0.,1.99,0.),Vector3(-.08,1.82,5.76),2.5],swat=["heli_swat",Vector3(.03,3.92,0.),Vector3(.1,4.47,10.84),4.],army=["heli_army",Vector3(0.,3.31,0.),Vector3(-.55,3.6,8.43),5.]}
@@ -105,6 +113,11 @@ func stand_down():
 	accuracy=1.
 	_count_due=0.
 	_aim_bias.clear()
+	seen=false
+	_out_of_sight=0.
+	_last_sighting=Vector3.ZERO
+	_search_center=Vector3.ZERO
+	_search_time=0.
 	for a in g.pop.people:
 		if a.guard and a.order!="possess":_dismiss(a)
 	for a in g.pop.cars:
@@ -133,7 +146,7 @@ func _garage(a):
 	a.job=""
 	g.pop._walkspace.forget(a)
 
-func earn(amount:float,_at:Vector3):
+func earn(amount:float,at:Vector3):
 	if !g.combat or muted or amount<=0. or runes>=STEPS.size():return
 	var previous:=runes
 	points+=amount
@@ -143,6 +156,7 @@ func earn(amount:float,_at:Vector3):
 		if runes==STEPS.size():finale=10.
 		due=0.
 	if previous!=runes:
+		if !seen:_search_at(at)
 		g.notice("Scarlet Rune %d   /   %s"%[runes,NAMES[runes-1]],2.6)
 		g.sound.ui("ui_open",.8,.62)
 
@@ -151,6 +165,66 @@ func progress()->float:
 	if runes>=STEPS.size():return 1.
 	var from:float=STEPS[runes-1] if runes else 0.
 	return clampf((points-from)/(STEPS[runes]-from),0.,1.)
+
+## The minimap and the responders use the same heading and range.
+func sight_range(a)->float:
+	if a.kind=="heli":return 78.
+	return 95. if a.model=="tank" else 60.
+
+func sight_direction(a)->Vector2:
+	return Vector2(-a.basis.z.x,-a.basis.z.z).normalized()
+
+func can_scan(a)->bool:
+	if !a.visible or a.broken or a.sinking or g.pop._busy(a):return false
+	if a.kind=="heli":return a.hostile and a.strength>0. and a.dying<0.
+	return a.job!="" and !a.moved and a.wear<.84
+
+func _in_cone(a,here:Vector3)->bool:
+	var offset:Vector3=here-a.position
+	var reach:=sight_range(a)
+	# The map shows a horizontal footprint. Height only enters the sightline
+	# check, so flying above the street does not defeat a patrol's vision.
+	var flat:=Vector2(offset.x,offset.z)
+	if flat.length_squared()>reach*reach:return false
+	return flat.is_zero_approx() or sight_direction(a).dot(flat)>=flat.length()*SIGHT_COS
+
+func _observe(a,here:Vector3)->bool:
+	if !can_scan(a) or !_in_cone(a,here):return false
+	var eye:Vector3=a.position+Vector3.UP*(2. if a.kind=="heli" else 1.55)
+	return g.trace(eye,here+Vector3.UP).is_empty()
+
+## Search the block containing a reported incident or the last sighting.
+## Never move this point with the player while the patrols are searching.
+func _search_at(at:Vector3):
+	_search_center=at.snapped(Vector3(60.,20.,60.))
+	_search_time=0.
+
+func _spotted(here:Vector3)->bool:
+	for a in _vehicles:
+		if _observe(a,here):return true
+	for a in units:
+		if _observe(a,here):return true
+	return false
+
+## One decision for the whole force, before anyone moves or fires this tick.
+func sense(dt:float,here:Vector3):
+	if !g.combat or boss.on or runes==0:
+		seen=false
+		_out_of_sight=0.
+		return
+	if _spotted(here):
+		seen=true
+		_last_sighting=here
+		_out_of_sight=0.
+	elif seen:
+		_out_of_sight+=dt
+		if _out_of_sight>=LOST_SIGHT_DELAY-.000001:
+			seen=false
+			_out_of_sight=0.
+			_search_at(_last_sighting)
+			_aim_bias.clear()
+			for a in _vehicles:a.aim=-1.
+	else:_search_time+=dt
 
 ## Sample only the response pools, once for everyone. Keep distant arrivals,
 ## inactive units, empty cars and downed or controlled actors out of the count.
@@ -205,7 +279,7 @@ func step(dt:float,here:Vector3):
 	due-=dt
 	if due<=0.:
 		due=.8
-		_muster(here)
+		_muster(here if seen else _search_center)
 
 # ---- who comes, and who goes home ----
 
@@ -318,17 +392,17 @@ func _send(kind:String,here:Vector3)->bool:
 
 ## One step of a patrol car, van or tank down the middle of the street.
 func drive(a,dt:float):
-	if boss.on:
+	if boss.on or a.sinking:
 		a.speed=0.
 		return
-	if a.model=="tank":_gunner(a,dt)
+	if a.model=="tank" and can_scan(a):_gunner(a,dt)
 	if a.job!="drive":
 		a.speed=0.
 		a.brake=1.
 		return
-	var here:Vector3=g.pop._player
 	var fwd:Vector3=a.heading
 	var side:=fwd.cross(Vector3.UP)
+	var here:Vector3=g.pop._player if seen else _search_center
 	var rest:float=(here-a.position).dot(fwd)-a.gap
 	for c in g.pop.cars:
 		if c==a or !c.visible or c.broken or c.free_fall:continue
@@ -406,7 +480,8 @@ func enlist(p,at:Vector3,role:String,arm:String,strength:=2.):
 	p.ragtime=0.
 	p.position=at
 	p.position.y=g.city.street_y(at.x,at.z)
-	p.heading=(g.pop._player-at)*FLAT
+	var target:Vector3=g.pop._player if seen or runes==0 else _search_center
+	p.heading=(target-at)*FLAT
 	p.heading=p.heading.normalized() if p.heading.length()>.1 else Vector3.FORWARD
 	p.rotation=Vector3(0.,g.pop._yaw(p.heading),0.)
 	p.strength=strength
@@ -440,6 +515,18 @@ func enlist(p,at:Vector3,role:String,arm:String,strength:=2.):
 ## Where this fighter wants to go. The crowd's own walking code takes them there.
 func fight(a,dt:float)->Vector3:
 	if boss.on:return Vector3.ZERO
+	if runes>0 and !seen:
+		a.raised=move_toward(a.raised,0.,dt*5.)
+		a.duck=move_toward(a.duck,0.,dt*4.)
+		a.pitch=move_toward(a.pitch,0.,dt*5.)
+		a.jolt=0.
+		a.burst=0
+		# Fan out from the cars. Each patrol sweeps a different stretch
+		# of pavement instead of following the player's hidden position.
+		var origin:Vector3=a.ride.position if a.ride and a.ride.visible else _search_center
+		var phase:float=_search_time*.19+float(a.slot)*2.4
+		var patrol:=origin+Vector3.RIGHT.rotated(Vector3.UP,phase)*14.
+		return ((patrol-a.position)*FLAT).limit_length(3.6)
 	var here:Vector3=g.pop._player
 	var to:Vector3=here-a.position
 	var look:Vector3=(to*FLAT).normalized()
@@ -508,17 +595,21 @@ func fight(a,dt:float)->Vector3:
 # ---- tanks ----
 
 func _gunner(a,dt:float):
+	a.cooldown-=dt
 	var pin:Vector3=a.vehicle_transform()*(RING+PIN)
 	var to:Vector3=g.pop._player+Vector3.UP*1.1-pin
+	if !seen or to.length()>sight_range(a) or g.trace(pin,pin+to):
+		a.aim=-1.
+		_aim_bias.erase(a)
+		return
 	if a.aim>=0.:to+=_aim_bias.get(a,Vector3.ZERO)
 	var local:Vector3=a.basis.inverse()*to
 	var want:=atan2(-local.x,-local.z)
 	a.turret=rotate_toward(a.turret,want,dt*.95)
 	a.pitch=move_toward(a.pitch,clampf(atan2(local.y,Vector2(local.x,local.z).length()),-.12,.62),dt*.7)
-	a.cooldown-=dt
-	var on:bool=absf(angle_difference(a.turret,want))<.05 and to.length()<95. and to.length()>7.
+	var on:bool=absf(angle_difference(a.turret,want))<.05 and to.length()>7. and local.y<=Vector2(local.x,local.z).length()*tan(.62)
 	if a.aim<0.:
-		if a.cooldown<0. and on and !g.trace(pin,pin+to):
+		if a.cooldown<0. and on:
 			a.aim=.95
 			_aim_bias[a]=_scatter(to,6.)
 			g.sound.cue("metal",pin,.5,.62)
@@ -584,10 +675,11 @@ func _fly(dt:float):
 		g.fx.puff(next-s[1]*.012,-s[1]*.05,.34,.8,Color(.72,.7,.68),.5,.5)
 
 ## An explosion the player did not cause: it wrecks the street, throws people about, and earns nothing.
-func burst(at:Vector3,radius:float,push:float,hurt:float):
+func burst(at:Vector3,radius:float,push:float,hurt:float,visual_radius:=0.):
 	muted=true
-	g.fx.blast(at,radius,g.fx.GOLD,1.2)
-	g.fx.dust(at,radius*.8,6)
+	var size:=maxf(radius,visual_radius)
+	g.fx.blast(at,size,g.fx.GOLD,1.2)
+	g.fx.dust(at,size*.8,6)
 	g.sound.cue("blast",at,.86,1.08)
 	g.city.damage(at,radius,push,false)
 	for b in g.pop.units:
@@ -631,6 +723,8 @@ func _hangar(style:String):
 	_leave(a)
 
 func _leave(a):
+	a.yaw=0.
+	a.basis=Basis.IDENTITY
 	a.world_hold=AWAY
 	a.away=rng.randf_range(5.,8.)
 	a.visible=false
@@ -659,6 +753,7 @@ func _scramble(style:String,here:Vector3)->bool:
 			a.span=rng.randf_range(24.,38.)
 			a.above=rng.randf_range(8.,17.)
 			a.yaw=g.pop._yaw(a.vel.normalized())
+			a.basis=Basis(Vector3.UP,a.yaw)
 			a.cooldown=rng.randf_range(3.,5.)
 			a.strength=AIR[style][3]
 			a.order=""
@@ -686,6 +781,8 @@ func _pilot(a,dt:float,here:Vector3):
 	a.rotor.rotate_y(dt*(26. if a.dying<0. else 13.))
 	a.tail.rotate_x(dt*31.)
 	var core:Vector3=a.position+Vector3.UP*2.
+	var plunge:bool=core.y<=g.city.SEA+1. and g.city.open_water(core)
+	if plunge:a.strength=0.
 	if a.strength<=0. and a.dying<0.:
 		a.dying=rng.randf_range(2.2,3.4)
 		a.hostile=false
@@ -699,11 +796,20 @@ func _pilot(a,dt:float,here:Vector3):
 		if rng.randf()<dt*40.:g.fx.puff(core,Vector3.UP*2.,1.1,1.3,Color(.12,.12,.13),.75,.6)
 		var hit=g.trace(core,core+a.vel*dt+a.vel.normalized()*1.4)
 		if hit or a.dying<=0. or core.y<g.city.SEA+1.:
+			if plunge:g.city.splash.emit(Vector3(core.x,g.city.SEA,core.z),1.5)
+			# The large blast normally leaves its centre clear. Fill the
+			# fuselage with fire as the model disappears, then let it cool.
+			g.fx.flash(core,18.,g.fx.GOLD,1.35)
+			# Start past the smoke shader's fade-in on the very frame the
+			# model goes away. Cover the nose, cabin and tail of each airframe.
+			var tail:Vector3=a.tail.global_position
+			for spot in [core-a.basis.z*2.5,core,core.lerp(tail,.5),tail]:
+				g.fx.puff(spot,Vector3.UP*2.5,7.5,1.4,Color(.13,.11,.11),.98,1.,.09)
 			_leave(a)
 			for i in 16:
 				var v:=Vector3(rng.randf_range(-1.,1.),rng.randf_range(0.,1.3),rng.randf_range(-1.,1.)).normalized()*rng.randf_range(5.,15.)
 				g.pop._fragment(core,v,Vector3(.7,.08,.4)*rng.randf_range(.4,1.5),Color("2a2c30"),i%2,rng.randf_range(3.,6.),g.city.floor_at(core))
-			burst(core,8.,30.,14.)
+			burst(core,8.,30.,14.,16.)
 			earn(60.,core)
 			return
 	elif a.buoyancy>0.:
@@ -724,32 +830,32 @@ func _pilot(a,dt:float,here:Vector3):
 			a.airborne=0.
 	else:
 		a.orbit+=dt*a.drift
-		var want:Vector3=here+Vector3(cos(a.orbit),0.,sin(a.orbit))*a.span
-		want.y=maxf(here.y+a.above,maxf(g.city.SEA,g.city.roof_at(want))+8.)
+		var last:Vector3=here if seen else _search_center
+		var want:Vector3=last+Vector3(cos(a.orbit),0.,sin(a.orbit))*a.span
+		want.y=maxf(last.y+a.above,maxf(g.city.SEA,g.city.roof_at(want))+8.)
 		var pull:Vector3=((want-a.position)*.9).limit_length(27.)
 		for b in units:
 			if b!=a and b.world_hold==0 and b.position.distance_squared_to(a.position)<260.:pull+=(a.position-b.position).normalized()*9.
 		# climb over a building instead of flying into it
 		if g.trace(core,core+a.vel*1.1):pull=Vector3(pull.x*.15,16.,pull.z*.15)
 		a.vel=a.vel.lerp(pull,1.-exp(-dt*1.5))
-		var to:Vector3=here+Vector3.UP-core
-		a.yaw=rotate_toward(a.yaw,g.pop._yaw((to*FLAT).normalized()),dt*1.7)
+		var to:Vector3=last+Vector3.UP-core
+		if seen and (to*FLAT).length_squared()>.01:a.yaw=rotate_toward(a.yaw,g.pop._yaw((to*FLAT).normalized()),dt*1.7)
+		else:a.yaw+=dt*.8*signf(a.drift)
 		a.cooldown-=dt
-		if a.cooldown<0. and volley<=0. and to.length()<78. and !boss.on:
-			if g.trace(core,core+to):a.cooldown=.8
+		if seen and a.cooldown<0. and volley<=0. and to.length()<=sight_range(a) and !g.trace(core,here+Vector3.UP):
+			volley=.045
+			var muzzle:=core+to.normalized()*2.6
+			var target:Vector3=here+Vector3.UP+g.body.velocity*.35
+			if a.style=="army":
+				a.burst+=1
+				var first:bool=a.burst%2==1
+				muzzle+=a.basis.x*(1.7 if first else -1.7)
+				_aim_rocket(muzzle,target,46.,4.4,18.,16.)
+				a.cooldown=.34 if first else rng.randf_range(5.,7.5)*PAUSE
 			else:
-				volley=.045
-				var muzzle:=core+to.normalized()*2.6
-				var target:Vector3=here+Vector3.UP+g.body.velocity*.35
-				if a.style=="army":
-					a.burst+=1
-					var first:bool=a.burst%2==1
-					muzzle+=a.basis.x*(1.7 if first else -1.7)
-					_aim_rocket(muzzle,target,46.,4.4,18.,16.)
-					a.cooldown=.34 if first else rng.randf_range(5.,7.5)*PAUSE
-				else:
-					_aim_rocket(muzzle,target,46.,4.4,14.,12.)
-					a.cooldown=rng.randf_range(3.5,5.5)*PAUSE
+				_aim_rocket(muzzle,target,46.,4.4,14.,12.)
+				a.cooldown=rng.randf_range(3.5,5.5)*PAUSE
 	a.position+=a.vel*dt
 	var flat:Vector3=Basis(Vector3.UP,-a.yaw)*a.vel
 	var tilt:=Basis(Vector3.UP,a.yaw)*Basis(Vector3.RIGHT,clampf(flat.z*.014,-.3,.3))*Basis(Vector3.BACK,clampf(-flat.x*.017,-.4,.4))
@@ -784,6 +890,7 @@ func draw(ui,row:Vector2):
 			ui.draw_polyline(line,warm.lerp(Color.WHITE,minf(1.,glow+.32*pulse)) if lit else Color(ui.W,.43),2.5 if lit else 1.6,true)
 	var tally:=str(floori(points))+"  /  "+str(int(STEPS[runes])) if !full else str(floori(points))+"  PTS"
 	if finale>=0.:tally+="    "+str(maxi(1,ceili(finale)))+"s"
+	if runes>0 and !boss.on:tally=("SEEN" if seen else "SEARCHING")+"    ·    "+tally
 	var half:float=ui.bold.get_string_size(tally,HORIZONTAL_ALIGNMENT_LEFT,-1,18).x*.5+16.
 	ui.draw_rect(Rect2(row+Vector2(-half,23),Vector2(half*2.,27.)),ink)
 	ui.center(tally,row+Vector2(0.,43.),18,warm if full else ui.W,ui.bold)

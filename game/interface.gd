@@ -120,7 +120,7 @@ func ramp(a:Array,b:Array,vertical=false):
 class Pins extends Control:
 	var ui
 	func _draw():
-		if !ui.g or ui.g.page!="play":return
+		if !ui.g or ui.g.page!="play" or ui.g.life<=0.:return
 		draw_set_transform(ui.offset,0.,Vector2.ONE*ui.ratio)
 		ui.pen=self
 		ui.draw_pins(Rect2(-ui.offset/ui.ratio,ui.size/ui.ratio))
@@ -163,6 +163,7 @@ func enter_page():
 	boxes.clear()
 	if g.page=="options":turn(tab)
 	if g.page=="changelog":show_releases(0)
+	if g.page=="game_over":labels=["Restart","Main Menu"]
 	queue_redraw()
 
 func _process(dt):
@@ -251,6 +252,13 @@ func _draw():
 	boxes.clear()
 	if g.page=="title":
 		title_screen(full)
+		return
+	if g.page=="game_over":
+		draw_rect(full,Color(.025,.009,.035,.72))
+		center("Game Over",Vector2(960,422),116,W,title_face)
+		rule(Vector2(720,465),Vector2(1200,465),Color(A,.65))
+		kite(Vector2(960,465),9,RED,true)
+		for i in labels.size():button(i,labels[i],Rect2(720,528+i*92,480,78),"",34)
 		return
 	draw_texture_rect(fade,full,false,Color(1,1,1,.63))
 	draw_texture_rect(hdr,full,false)
@@ -562,6 +570,7 @@ func sound():
 	g.sound.ui("ui_tick",.81)
 
 func back():
+	if g.page=="game_over":return
 	g.sound.ui("ui_back",.86)
 	capture=false
 	g.save()
@@ -578,8 +587,12 @@ func back():
 func activate(dir=1):
 	if g.page=="options" and row<labels.size()-1:sound()
 	elif g.page=="looks" and row<9:g.sound.ui("ui_open",.85,.9+row*.032)
-	elif g.page in ["title","pause","keys"]:g.sound.ui("ui_accept",.89)
+	elif g.page in ["title","pause","keys","game_over"]:g.sound.ui("ui_accept",.89)
 	match g.page:
+		"game_over":
+			if row==0 and g.wanted.boss.fighting():g.retry_hulk()
+			elif row==0:g.Loading.travel(g,"Combat" if g.combat else "Sandbox",g.restart)
+			else:g.Loading.travel(g,labels[row],g.restart.bind(true))
 		"title":
 			if row<2:g.Loading.travel(g,labels[row],g.new_game.bind(row==1))
 			elif row==labels.size()-1:quit_game()
@@ -823,6 +836,9 @@ func _at(a)->Vector3:
 func hud(full):
 	var m=g.magic
 	_foes.clear()
+	if g.life<=0.:
+		draw_rect(full,Color(.85,0.,.08,g.pain*.32))
+		return
 	if m.cinema>0. or g.cinematic_view:
 		var a=1. if m.cinema<=0 else minf(1.,minf(m.cinema,m.cinema_length-m.cinema)*6.)
 		var h=80.*a

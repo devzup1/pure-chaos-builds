@@ -78,8 +78,11 @@ class Floor:
 		if it.home.origin.y-y>.18:raised.append(it)
 		return it
 
-	func spot(pos:Vector3,yaw:float,clips:Array,role:="any",seat:=false) -> void:
+	func spot(pos:Vector3,yaw:float,clips:Array,role:="any",seat:=false,support:Object=null) -> void:
 		spots.append({pos=pos,yaw=yaw,clips=clips,role=role,seat=seat,floor=self,lit=lit})
+		# Interior seats are known when the room is furnished. Keep the
+		# exact chair even if a neighbouring table or chair is moved later.
+		if support:spots[-1].support=support
 
 	## Partition in short lengths, so a blast bites a piece out of it.
 	func wall(a:Vector3,b:Vector3,h:float,tint:Color,layer:=10,thick:=.16) -> void:
@@ -326,12 +329,12 @@ class Room:
 	var rng : RandomNumberGenerator
 	func at(x:float,y:float,z:float) -> Vector3:
 		return o+rot.x*x*flip+rot.z*z+Vector3.UP*y
-	func put(what:String,x:float,z:float,yaw:=0.0,tint:=WHITE,y:=0.0,hard:=false,scale_by:=1.0) -> void:
-		f.prop(what,at(x,y,z),turn+yaw*flip,tint,scale_by,hard)
+	func put(what:String,x:float,z:float,yaw:=0.0,tint:=WHITE,y:=0.0,hard:=false,scale_by:=1.0) -> Object:
+		return f.prop(what,at(x,y,z),turn+yaw*flip,tint,scale_by,hard)
 	func box(x:float,y:float,z:float,size:Vector3,tint:Color,layer:=-1,glow:=0.0,hard:=false) -> void:
 		f.box(at(x,y,z),size,tint,layer,glow,hard,rot)
-	func who(x:float,z:float,yaw:float,clips:Array,role:="any",seat:=0.0) -> void:
-		f.spot(at(x,seat,z),turn+yaw*flip+PI,clips,role,seat>0.)
+	func who(x:float,z:float,yaw:float,clips:Array,role:="any",seat:=0.0,support:Object=null) -> void:
+		f.spot(at(x,seat,z),turn+yaw*flip+PI,clips,role,seat>0.,support)
 	func aisle(x:float) -> bool:
 		return absf(x-door) < 1.15
 	func counter(x:float,z:float,length:float,side:=false,tint:=Color("8a5d3c"),layer:=19) -> void:
@@ -348,9 +351,9 @@ class Room:
 		for i in seats:
 			var t := a+TAU*i/seats
 			var p := Vector2(x+sin(t)*.88,z+cos(t)*.88)
-			put(chair,p.x,p.y,t+PI,tint)
+			var support := put(chair,p.x,p.y,t+PI,tint)
 			if rng.randf()<busy:
-				who(p.x,p.y,t+PI,["sit","sit2","sit"],"any",seat)
+				who(p.x,p.y,t+PI,["sit","sit2","sit"],"any",seat,support)
 	func art(x:float,z:float,yaw:float,w:float,h:float) -> void:
 		var tone := Color.from_hsv(rng.randf(),rng.randf_range(.25,.8),rng.randf_range(.3,.9))
 		var r := rot*Basis(Vector3.UP,yaw*flip)
@@ -459,7 +462,7 @@ static func _cafe(r:Room) -> void:
 		r.who(len_*.25,z-.75,0.,["counter","drink"],"staff")
 	r.who(-len_*.5+.8,z+1.,PI,["wait","text","look"])
 	r.who(-len_*.5+.9,z+2.,PI,["text","wait","listen"])
-	_tables(r,z+2.6,"dtable","dchair",.52,2.5,true)
+	_tables(r,z+2.6,"dtable","dchair",.44,2.5,true)
 	r.put("plant",r.hx-.5,r.hz-.5,1.,WHITE,0.,false,1.4)
 
 static func _tables(r:Room,from:float,table:String,chair:String,seat:float,step:float,lamps:bool,busy:=.5) -> void:
@@ -475,7 +478,7 @@ static func _tables(r:Room,from:float,table:String,chair:String,seat:float,step:
 				continue
 			r.dine(x,z,table,chair,seat,busy,2 if r.rng.randf()<.6 else 4,tint)
 			if lamps:
-				r.put("pendant",x,z,0.,Color(1,1,1,.6),2.42)
+				r.put("pendant",x,z,0.,Color(1,1,1,.6),2.46)
 
 static func _restaurant(r:Room) -> void:
 	r.counter(0,-r.hz+1.9,minf(r.hx*1.1,5.),false,Color("5a3626"))
@@ -487,7 +490,7 @@ static func _restaurant(r:Room) -> void:
 	for s : int in [-1,1]:
 		r.put("mcabinet",s*(r.hx-.4),-r.hz+3.2,-s*PI*.5,WHITE,0.,true)
 		r.put("plant",s*(r.hx-.5),r.hz-.5,s,WHITE,0.,false,1.5)
-	_tables(r,-r.hz+3.4,"dtable","dchair2",.5,2.7,true,.62)
+	_tables(r,-r.hz+3.4,"dtable","dchair2",.44,2.7,true,.62)
 
 static func _bar(r:Room) -> void:
 	var n := maxi(3,floori((r.hz*2.-4.)/1.25))
@@ -497,9 +500,9 @@ static func _bar(r:Room) -> void:
 	r.counter(x,z,len_,true,Color("4a2b1b"))
 	for i in n:
 		var q := z-len_*.5+(i+.5)*1.25
-		r.put("stool",x+.75,q,-PI*.5)
+		var stool := r.put("stool",x+.75,q,-PI*.5)
 		if r.rng.randf()<.55:
-			r.who(x+.75,q,-PI*.5,["sit","sit2"],"any",.72)
+			r.who(x+.75,q,-PI*.5,["sit","sit2"],"any",.7,stool)
 	for i in maxi(1,floori(len_/1.45)):
 		var q := z-len_*.5+(i+.5)*1.45
 		r.put("wshelf",-r.hx+.35,q,PI*.5,WHITE,0.,true)
@@ -512,10 +515,10 @@ static func _bar(r:Room) -> void:
 	r.put("tv",r.hx-.35,0,-PI*.5,Color(1,1,1,.8),2.0)
 	for q in maxi(1,floori((r.hz*2.-4.5)/3.)):
 		var k := -r.hz+4.4+q*3.
-		r.dine(r.hx-1.7,k,"dtable","dchair2",.5,.7,3)
-		r.put("pendant",r.hx-1.7,k,0.,Color(1,.7,.4,1.4),2.3)
-		if r.hx>4.6 and not r.aisle(.6):
-			r.dine(.6,k+1.4,"dtable","dchair2",.5,.6,2)
+		r.dine(r.hx-1.7,k,"dtable","dchair2",.44,.7,3)
+		r.put("pendant",r.hx-1.7,k,0.,Color(1,.7,.4,1.4),2.46)
+		if r.hx>4.6 and k+1.4<r.hz-1.35 and not r.aisle(.6):
+			r.dine(.6,k+1.4,"dtable","dchair2",.44,.6,2)
 
 static func _books(r:Room) -> void:
 	for i in maxi(1,floori(r.hx*2./2.05)):
@@ -538,8 +541,8 @@ static func _books(r:Room) -> void:
 	r.counter(side*(r.hx-2.2),r.hz-2.4,2.2)
 	r.put("till",side*(r.hx-2.2),r.hz-2.4,0.,WHITE,1.0)
 	r.who(side*(r.hx-2.2),r.hz-1.65,PI,["counter","read"],"staff")
-	r.put("armchair",-side*(r.hx-1.4),r.hz-2.,-side*.6)
-	r.who(-side*(r.hx-1.4),r.hz-2.,-side*.6,["sit2","sit"],"any",.46)
+	var chair := r.put("armchair",-side*(r.hx-1.4),r.hz-2.,-side*.6)
+	r.who(-side*(r.hx-1.4),r.hz-2.,-side*.6,["sit2","sit"],"any",.49,chair)
 	r.put("lampd",-side*(r.hx-.8),r.hz-2.8,0.,Color(1,1,1,1))
 
 static func _grocery(r:Room) -> void:
@@ -569,17 +572,17 @@ static func _barber(r:Room) -> void:
 	var n := maxi(2,floori((r.hz*2.-3.)/1.9))
 	for i in n:
 		var z := -r.hz+1.5+i*1.9
-		r.put("barber",-r.hx+1.55,z,-PI*.5,WHITE,0.,true)
+		var chair := r.put("barber",-r.hx+1.55,z,-PI*.5,WHITE,0.,true)
 		r.box(-r.hx+.03,1.65,z,Vector3(.04,1.3,1.05),Color("cfdadd"),-1,.12)
 		r.box(-r.hx+.2,.86,z,Vector3(.4,.06,1.3),Color("e8e2d8"),12)
 		r.box(-r.hx+.03,2.42,z,Vector3(.06,.1,1.),Color("fff0d8"),-1,2.2)
 		if r.rng.randf()<.75:
-			r.who(-r.hx+1.5,z,-PI*.5,["sit2"],"any",.62)
+			r.who(-r.hx+1.5,z,-PI*.5,["sit2"],"any",.78,chair)
 			r.who(-r.hx+2.25,z+.2,-PI*.5,["reach","counter"],"staff")
 	for i in maxi(2,floori((r.hz*2.-2.5)/.8)):
-		r.put("schair",r.hx-.45,-r.hz+1.2+i*.8,-PI*.5,Color(1.3,.5,.45,0) if i%2 else WHITE)
+		var chair := r.put("schair",r.hx-.45,-r.hz+1.2+i*.8,-PI*.5,Color(1.3,.5,.45,0) if i%2 else WHITE)
 		if r.rng.randf()<.4:
-			r.who(r.hx-.45,-r.hz+1.2+i*.8,-PI*.5,["sit","sit2"],"any",.5)
+			r.who(r.hx-.45,-r.hz+1.2+i*.8,-PI*.5,["sit","sit2"],"any",.52,chair)
 	r.art(0,-r.hz+.1,0.,1.6,1.)
 	r.put("tv",r.hx-1.,-r.hz+.4,-.4,Color(1,1,1,.8),1.9)
 	r.put("plant",r.hx-.5,r.hz-.5,0.,WHITE,0.,false,1.3)
@@ -592,9 +595,9 @@ static func _clinic(r:Room) -> void:
 		var x := -r.hx+.6+i*.75
 		if r.aisle(x):
 			continue
-		r.put("schair",x,r.hz-1.1,PI)
+		var chair := r.put("schair",x,r.hz-1.1,PI)
 		if r.rng.randf()<.45:
-			r.who(x,r.hz-1.1,PI,["sit","sit2"],"any",.5)
+			r.who(x,r.hz-1.1,PI,["sit","sit2"],"any",.52,chair)
 	var beds := maxi(1,floori(r.hx*2./2.7))
 	for i in beds:
 		var x := ((i+.5)/beds-.5)*r.hx*2.
@@ -619,8 +622,8 @@ static func _bank(r:Room) -> void:
 			r.who(x,-r.hz+3.5,PI,["wait","counter","look"])
 	for s : int in [-1,1]:
 		r.put("exec",s*(r.hx-1.6),r.hz*.1,PI*.5 if s<0 else -PI*.5,WHITE,0.,true)
-		r.put("sofa",s*(r.hx-2.2),r.hz-1.2,PI)
-		r.who(s*(r.hx-2.)-.3,r.hz-1.2,PI,["sit","sit2"],"business",.45)
+		var sofa := r.put("sofa",s*(r.hx-2.2),r.hz-1.2,PI)
+		r.who(s*(r.hx-2.),r.hz-1.2,PI,["sit","sit2"],"business",.41,sofa)
 		r.put("plant",s*(r.hx-.5),r.hz-.5,0.,WHITE,0.,false,1.6)
 	r.who(r.door+1.8,r.hz-1.,PI,["wait","look"],"guard")
 
@@ -720,11 +723,11 @@ static func _home_store(r:Room) -> void:
 		for s : int in [-1,1]:
 			var x := s*(r.hx-1.7)
 			var what : String = ["sofa3","sofa","recliner","armchair"][r.rng.randi()%4]
-			r.put(what,x,z,-s*PI*.5,WHITE,0.,true)
+			var seat := r.put(what,x,z,-s*PI*.5,WHITE,0.,true)
 			r.put("mcoffee",x-s*1.4,z,0.)
-			r.put("pendant",x-s*1.4,z,0.,Color(1,1,1,1.),2.4)
+			r.put("pendant",x-s*1.4,z,0.,Color(1,1,1,1.),2.46)
 			if what in ["sofa","sofa3"] and r.rng.randf()<.6:
-				r.who(x,z+.3,-s*PI*.5,["sit","sit2"],"any",.46)
+				r.who(x,z+(.3 if what=="sofa" else .1),-s*PI*.5,["sit","sit2"],"any",.41 if what=="sofa" else .5,seat)
 	r.counter(r.hx*.2,r.hz-2.4,2.)
 	r.put("till",r.hx*.2,r.hz-2.4,0.,WHITE,1.0)
 	r.who(r.hx*.2,r.hz-1.7,PI,["counter"],"staff")
@@ -744,14 +747,14 @@ static func _lobby(r:Room,hotel:bool) -> void:
 	for e : int in [-1,1]:
 		var q := e*(r.hz-3.4)
 		r.box(-r.hx+2.4,.02,q,Vector3(3.6,.024,3.4),Color("6b2f33") if hotel else Color("4b5a66"),10)
-		r.put("sofa",-r.hx+1.,q,PI*.5,WHITE,0.,true)
-		r.put("armchair",-r.hx+3.6,q-.7,-PI*.5)
+		var sofa := r.put("sofa",-r.hx+1.,q,PI*.5,WHITE,0.,true)
+		var chair := r.put("armchair",-r.hx+3.6,q-.7,-PI*.5)
 		r.put("mcoffee",-r.hx+2.3,q,0.)
 		r.put("plant",-r.hx+.5,q+1.5,0.,WHITE,0.,false,1.7)
 		if r.rng.randf()<.7:
-			r.who(-r.hx+1.,q+.3,PI*.5,["sit","sit2"],"business",.45)
+			r.who(-r.hx+1.,q+.3,PI*.5,["sit","sit2"],"business",.41,sofa)
 		if r.rng.randf()<.6:
-			r.who(-r.hx+3.6,q-.7,-PI*.5,["sit2","sit"],"business",.46)
+			r.who(-r.hx+3.6,q-.7,-PI*.5,["sit2","sit"],"business",.49,chair)
 		if r.rng.randf()<.6:
 			r.who(.8,q,1.,["talk","excited"],"business")
 			r.who(1.7,q+.35,-2.,["listen","laugh"],"business")
@@ -953,10 +956,10 @@ static func _offices(f:Floor,g:Object,r:Rect2,y:float,core:bool) -> void:
 				f.prop("wtable",p+Vector3.UP*.0,0.,WHITE,1.35,true)
 				for q in 4:
 					var at := p+Vector3((q%2-.5)*1.3,0,(-1. if q<2 else 1.)*.95)
-					f.prop("ochair",at,0. if q<2 else PI,Color(.6,.65,.7,0))
+					var chair := f.prop("ochair",at,0. if q<2 else PI,Color(.6,.65,.7,0))
 					if staff<13 and rng.randf()<.5:
 						staff += 1
-						f.spot(at+Vector3.UP*.5,(0. if q<2 else PI)+PI,["sit","sit2","desk2"],"business",true)
+						f.spot(at+Vector3.UP*.51,(0. if q<2 else PI)+PI,["sit","sit2","desk2"],"business",true,chair)
 			elif roll<.62:
 				var rot := Basis(Vector3.UP,turn)
 				f.prop("desk",p,turn,WHITE,.92,true)
@@ -964,19 +967,19 @@ static func _offices(f:Floor,g:Object,r:Rect2,y:float,core:bool) -> void:
 				if rng.randf()<.5:
 					f.prop(["files","pot","lampd","books"][rng.randi()%4],p+rot.x*.7+Vector3.UP*.73,turn,Color(1,1,1,.4))
 				var seat := p+rot.z*.95
-				f.prop("ochair",seat,turn+PI,[Color(.5,.55,.62,0),Color(.7,.4,.35,0),Color(.8,.8,.8,0)][rng.randi()%3])
+				var chair := f.prop("ochair",seat,turn+PI,[Color(.5,.55,.62,0),Color(.7,.4,.35,0),Color(.8,.8,.8,0)][rng.randi()%3])
 				if staff<13 and rng.randf()<.62:
 					staff += 1
-					f.spot(seat+Vector3.UP*.5,turn,["desk","desk2","desk"],"business",true)
+					f.spot(seat+Vector3.UP*.51,turn,["desk","desk2","desk"],"business",true,chair)
 				# low screen between neighbours
 				f.box(p-rot.z*.5+Vector3.UP*.62,Vector3(1.9,1.22,.05),Color("8a949c"),10,0.,false,rot)
 			elif roll<.72:
-				f.prop("sofa",p,turn,WHITE,1.,true)
+				var sofa := f.prop("sofa",p,turn,WHITE,1.,true)
 				f.prop("mcoffee",p+Basis(Vector3.UP,turn).z*1.2,turn+PI*.5)
 				f.prop("plant",p+Basis(Vector3.UP,turn).x*1.3,0.,WHITE,1.6)
 				if staff<13 and rng.randf()<.5:
 					staff += 1
-					f.spot(p+Vector3.UP*.45,turn+PI,["sit","sit2"],"business",true)
+					f.spot(p+Vector3.UP*.41,turn+PI,["sit","sit2"],"business",true,sofa)
 			elif roll<.82:
 				f.box(p+Vector3.UP*.45,Vector3(1.7,.9,.6),Color("e6e4de"),-1,0.,true)
 				f.prop("printer",p+Vector3(-.3,.9,0),0.)
@@ -1018,8 +1021,11 @@ static func _flats(f:Floor,g:Object,r:Rect2,y:float,core:bool,hotel:bool) -> voi
 			var what := 1 if hotel and rng.randf()<.75 else (i+j*2+roundi(y))%3
 			match what:
 				0: # living room
-					f.prop(["sofa3","sofa"][rng.randi()%2],o+Vector3(0,0,-cz*.5+.75),0.,WHITE,1.,true)
+					var style : String = ["sofa3","sofa"][rng.randi()%2]
+					var sofa_pos := o+Vector3(0,0,-cz*.5+.75)
+					var sofa := f.prop(style,sofa_pos,0.,WHITE,1.,true)
 					f.prop("mcoffee",o+Vector3(0,0,-.6),PI*.5)
+					f.prop("books",o+Vector3(-.3,.39,-.6),PI*.5)
 					f.prop("drawer",o+Vector3(0,0,cz*.5-.55),PI,WHITE,1.,true)
 					f.prop("tv",o+Vector3(0,.96,cz*.5-.55),PI,Color(1,1,1,.8))
 					f.prop("armchair",o+Vector3(cx*.5-1.1,0,-.8),-PI*.5)
@@ -1027,14 +1033,16 @@ static func _flats(f:Floor,g:Object,r:Rect2,y:float,core:bool,hotel:bool) -> voi
 					f.box(o+Vector3(0,.01,-.6),Vector3(2.8,.02,2.2),[Color("7a3f38"),Color("3f5a6b"),Color("8a7a5a")][rng.randi()%3],10)
 					if rng.randf()<.7:
 						people += 1
-						f.spot(o+Vector3(.4,.46,-cz*.5+.8),PI,["sit","sit2"],"home",true)
+						var cushion := Vector3(.4,.41,.05) if style=="sofa" else Vector3(.1,.5,.05)
+						f.spot(sofa_pos+cushion,PI,["sit","sit2"],"home",true,sofa)
 					if rng.randf()<.35:
 						f.spot(o+Vector3(-1.4,0,.6),rng.randf()*TAU,["dance","text","talk","photo"],"home")
 				1: # bedroom
 					f.prop("bed" if rng.randf()<.7 else "gbed",o+Vector3(0,0,-cz*.5+1.15),0.,WHITE,1.,true)
 					for s : int in [-1,1]:
 						f.prop("night",o+Vector3(s*1.2,0,-cz*.5+.35),0.)
-					f.prop("lampd",o+Vector3(1.2,.58,-cz*.5+.35),0.,Color(1,1,1,1.4),.6)
+					f.prop("lampd",o+Vector3(1.2,.58,-cz*.5+.35),PI*.5,Color(1,1,1,1.4),.6)
+					f.prop("books",o+Vector3(-1.2,.58,-cz*.5+.35),PI*.5)
 					f.prop("shelf",o+Vector3(-cx*.5+1.1,0,cz*.5-.5),PI,WHITE,1.,true)
 					if hotel:
 						f.prop("armchair",o+Vector3(cx*.5-1.2,0,cz*.5-1.3),PI+.6)
@@ -1046,14 +1054,19 @@ static func _flats(f:Floor,g:Object,r:Rect2,y:float,core:bool,hotel:bool) -> voi
 						f.box(o+Vector3(x,.45,-cz*.5+.42),Vector3(.88,.9,.6),Color("e9e5dc"),-1,0.,true)
 						f.box(o+Vector3(x,.92,-cz*.5+.42),Vector3(.9,.05,.66),Color("d5d0c6"),12)
 						f.box(o+Vector3(x,1.95,-cz*.5+.28),Vector3(.88,.7,.34),Color("e9e5dc"),-1)
+						f.box(o+Vector3(x,.72,-cz*.5+.74),Vector3(.28,.035,.058),Color("736b60"))
+						f.box(o+Vector3(x,1.73,-cz*.5+.47),Vector3(.28,.035,.058),Color("736b60"))
+					f.box(o+Vector3(-cx*.5+1.95,1.27,-cz*.5+.12),Vector3(3.6,.65,.024),Color("a7b6b1"),17)
+					f.box(o+Vector3(-cx*.5+1.95,1.59,-cz*.5+.29),Vector3(3.55,.02,.34),Color("fff6df"),-1,.92)
 					f.box(o+Vector3(cx*.5-.9,.95,-cz*.5+.45),Vector3(.75,1.9,.7),Color("c2c7ca"),-1,0.,true)
+					f.box(o+Vector3(cx*.5-1.15,1.23,-cz*.5+.83),Vector3(.055,.68,.07),Color("67737c"))
 					f.prop("dtable",o+Vector3(.4,0,.8),0.)
-					f.prop("pendant",o+Vector3(.4,2.,.8),0.,Color(1,1,1,1.2))
+					f.prop("pendant",o+Vector3(.4,2.09,.8),0.,Color(1,1,1,1.2))
 					for q in 4:
 						var t := q*PI*.5
 						var at := o+Vector3(.4+sin(t)*.9,0,.8+cos(t)*.9)
-						f.prop("dchair",at,t+PI,[Color(1,1,1,0),Color(.5,.7,.8,0)][rng.randi()%2])
+						var chair := f.prop("dchair",at,t+PI,[Color(1,1,1,0),Color(.5,.7,.8,0)][rng.randi()%2])
 						if rng.randf()<.3:
-							f.spot(at+Vector3.UP*.5,t,["sit","sit2"],"home",true)
+							f.spot(at+Vector3.UP*.44,t,["sit","sit2"],"home",true,chair)
 					if rng.randf()<.5:
 						f.spot(o+Vector3(-cx*.5+1.5,0,-cz*.5+1.2),0.,["counter"],"home")

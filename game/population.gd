@@ -74,6 +74,7 @@ class Citizen extends Node3D:
 	var strength:=2.
 	var mode:=0.           # 0 calm, 1 afraid, 2 aiming, 3 thrown
 	var free_fall:=false
+	var sinking:=false
 	var airborne:=0.
 	var vel:=Vector3.ZERO
 	var buoyancy:=0.
@@ -269,6 +270,7 @@ func _in_view(pos:Vector3,radius:float=1.2)->bool:
 	return absf(local.x)<half_y*aspect+radius and absf(local.y)<half_y+radius
 
 func _busy(a:Citizen)->bool:
+	if a.sinking and (a.parked or a.position.distance_squared_to(_player)<10000.):return true
 	return a.world_hold!=0 or a.grappled or a.order in ["possess","grapple"] or a.free_fall or a.buoyancy>0.
 
 func _watched(a:Citizen)->bool:
@@ -519,6 +521,7 @@ var _drawn:=0
 ## Pictures that share an update also share its live poses.
 func draw(cam:Camera3D,fresh:=true):
 	var eye:=cam.global_position
+	var framed:bool=_city.kit._framed
 	var ahead:=-cam.global_basis.z
 	var cone:=cos(minf(deg_to_rad(cam.fov)*.5*1.95+.12,1.5))
 	var all:=[_people_mm,_car_mm,_people_shade,_car_shade]
@@ -537,6 +540,9 @@ func draw(cam:Camera3D,fresh:=true):
 		var d:=to.length()
 		if d>150.*q:continue
 		if d>7. and to.dot(ahead)<d*cone-1.2:continue
+		if framed and d<30.:
+			var body:=AABB(Vector3(-.4,0.,-.4),Vector3(.8,1.88,.8)*a.size)
+			if _city.kit.covers_subject(eye,a.between(part)*body):continue
 		var lod:=0 if d<9.*q else (1 if d<30.*q else 2)
 		var f:=a.frames
 		var data:Color
@@ -585,6 +591,9 @@ func draw(cam:Camera3D,fresh:=true):
 		var foot:=xf.origin
 		var turn:=atan2(xf.basis.z.x,xf.basis.z.z)
 		xf.origin+=a.hull_offset
+		if framed and d<30.:
+			var hull:=AABB(Vector3(-a.width*.5,0.,-a.length*.5),Vector3(a.width,a.height*2.,a.length))
+			if _city.kit.covers_subject(eye,xf*hull):continue
 		if a.reform<1.:xf.basis=xf.basis.scaled(Vector3.ONE*maxf(.01,smoothstep(0.,1.,a.reform)))
 		var lit:=1. if a.parked else 0.
 		var data:=Color(a.roll,a.wear,a.mode if a.mode<2. else 0.,a.brake-lit)
@@ -658,6 +667,7 @@ func _flat(v:Vector3)->Vector3:
 
 func _reset(a:Citizen):
 	a.world_hold=0
+	a.sinking=false
 	a.collateral=false
 	a.flung=-9.
 	if a.kind=="car":vehicle_motion.reset(a)
@@ -812,9 +822,11 @@ func _scatter_parked():
 		pos.x+=roundf((_player.x-pos.x)/REPEAT)*REPEAT
 		pos.z+=roundf((_player.z-pos.z)/REPEAT)*REPEAT
 		if pos!=a.start:
+			if a.sinking and a.position.distance_squared_to(_player)<10000.:continue
 			if _watched(a) or _in_view(pos+Vector3.UP,a.length*.5+1.):continue
 			if _hero and (pos.distance_squared_to(_hero.position)<49. or a.position.distance_squared_to(_hero.position)<49.):continue
 			a.start=pos
+			if a.sinking:a.visible=a.slot-TRAFFIC[3]<PARKED[quality]
 			_reset(a)
 			_mend(a)
 			a.position=pos
@@ -891,19 +903,44 @@ func _retire(a:Citizen):
 	_reset(a)
 	a.position=Vector3(0,-50,0)
 
-## Lost to the bay. Somebody else turns up on the streets in their place.
-func sink(a:Citizen):
-	_city.queue_sound("splash",a.position,1.)
+## A falling body can be held above the bay. Only a released body entering
+## the water starts a splash and leaves the normal collision simulation.
+func sink(a:Citizen,old:Vector3)->bool:
+	if a.position.y>_city.SEA:return false
+	var size:=clampf(.42+a.radius*.38+a.vel.length()*.015,.45,1.65)
+	if not _city.enter_water(old,a.position,size):return false
+	if a.order=="possess" and squad:squad.g.magic.unhost()
+	a.sinking=true
+	a.vel=Vector3(a.vel.x*.18,minf(a.vel.y,-3.),a.vel.z*.18)
+	if a.item:_carry(a)
 	_leave_post(a)
 	a.path.clear()
 	a.order=""
 	a.hostile=false
 	a.set_meta("hostile",false)
-	_reset(a)
-	a.broken=a.parked
-	a.set_meta("broken",a.broken)
-	a.visible=a.parked
-	a.position=Vector3(0,-50,0)
+	a.smoke=0.
+	a.fuse=-1.
+	a.balance=false
+	_grid_fresh=false
+	return true
+
+func _submerge(a:Citizen,dt:float):
+	a.vel=_city.sinking_velocity(a.vel,dt)
+	a.position+=a.vel*dt
+	var top:=a.position.y+2.*a.height
+	if a.kind=="car":
+		top=(a.vehicle_transform()*vehicle_motion.bounds(a)).end.y
+	elif a.item:
+		_carry(a)
+		top=_city.kit.bounds_of(a.item).end.y
+	if top>_city.HIDDEN_BY_WATER:return
+	# Retire the model only once the whole thing is out of sight. Never
+	# register a submerged wreck as a road obstacle or restore its footing.
+	a.visible=false
+	a.free_fall=false
+	a.vel=Vector3.ZERO
+	reactive.release(a)
+	if a.item:_city.kit.drop([a.item])
 
 # Middle and half width of the island the player is on, along one axis.
 func _span(axis:Vector3)->Vector2:
@@ -1818,7 +1855,7 @@ func _step(a:Citizen,delta:Vector3,forced:bool,clear_step:=0.):
 
 func command(target:Node3D,order:String):
 	var a:=target as Citizen
-	if not a or a.kind!="person" or a.broken:return
+	if not a or a.kind!="person" or a.broken or a.sinking:return
 	if order not in ["follow","fight","flee","release","possess"]:return
 	if a.out:
 		if order!="possess":return
@@ -1909,7 +1946,7 @@ func wake(a:Citizen):
 
 func impulse(target:Node3D,velocity:Vector3):
 	var a:=target as Citizen
-	if not a or a.broken or a.world_hold>1:return
+	if not a or a.broken or a.sinking or a.world_hold>1:return
 	if a.kind=="boss":
 		squad.boss.struck(velocity)
 		return
@@ -1944,7 +1981,7 @@ func impulse(target:Node3D,velocity:Vector3):
 
 func suspend(target:Node3D,point:Vector3,seconds:float):
 	var a:=target as Citizen
-	if not a or a.broken or a.world_hold>1 or a.kind=="boss":return
+	if not a or a.broken or a.sinking or a.world_hold>1 or a.kind=="boss":return
 	if a.world_hold==1:a.world_hold=0
 	a.collateral=false
 	a.buoyancy=maxf(.04,seconds)
@@ -1954,7 +1991,7 @@ func suspend(target:Node3D,point:Vector3,seconds:float):
 
 func shatter(target:Node3D,scatter:=true):
 	var a:=target as Citizen
-	if not a or a.broken or a.world_hold>1 or a.kind=="boss":return
+	if not a or a.broken or a.sinking or a.world_hold>1 or a.kind=="boss":return
 	if a.world_hold==1:a.world_hold=0
 	if a.item:
 		_city.kit.contact(a.item,a.position,.64)
@@ -1984,7 +2021,7 @@ func shatter(target:Node3D,scatter:=true):
 
 func restore(target:Node3D):
 	var a:=target as Citizen
-	if not a or (not a.broken and a.wear<=0. and not a.out):return
+	if not a or a.sinking or (not a.broken and a.wear<=0. and not a.out):return
 	if a.out and not a.broken:
 		wake(a)
 		return
@@ -2018,6 +2055,7 @@ func restore(target:Node3D):
 
 func _bind(a:Citizen,it:Object):
 	a.world_hold=0
+	a.sinking=false
 	a.item=it
 	it.link=a
 	a.base=it.xf.basis
@@ -2038,6 +2076,7 @@ func _bind(a:Citizen,it:Object):
 
 func _unbind(a:Citizen):
 	a.world_hold=0
+	a.sinking=false
 	if a.item:a.item.link=null
 	a.item=null
 	a.visible=false
@@ -2434,7 +2473,7 @@ func _impact(a:Citizen,old:Vector3):
 		_grid_fresh=true
 		_colliders.clear()
 		for unit in units:
-			if unit.broken or not unit.visible or unit.world_hold>1:continue
+			if unit.broken or not unit.visible or unit.sinking or unit.world_hold>1:continue
 			var cell:=Vector2i(floori(unit.position.x*.2),floori(unit.position.z*.2))
 			if not _colliders.has(cell):_colliders[cell]=[]
 			_colliders[cell].append(unit)
@@ -2513,6 +2552,9 @@ func _impact(a:Citizen,old:Vector3):
 	if speed>18.:panic(spot,11.)
 
 func _fall(a:Citizen,dt:float):
+	if a.sinking:
+		_submerge(a,dt)
+		return
 	# Pass the cause on through secondary collisions. Restore it here,
 	# including paths where movement returned early after a wall impact.
 	if a.collateral and squad and !squad.muted:
@@ -2550,13 +2592,11 @@ func _fall_motion(a:Citizen,dt:float):
 			a.rotation.y=lerp_angle(a.rotation.y,_yaw(a.heading),minf(1.,dt*7.))
 	var to:=old+a.vel*dt
 	to=_city.fence(to)
-	if not held and a.kind!="prop" and to.y<_city.SEA-1.8 and _city.open_water(to):
-		sink(a)
-		return
 	var wish:=to.y
 	to=_sweep(a,to,held)
 	if a.broken:return
 	a.position=to
+	if not held and sink(a,old):return
 	if not held and a.vel.length_squared()>(105. if to.distance_squared_to(_player)<4900. else 400.):_impact(a,old)
 	a.mode=3.
 	if a.broken:return
@@ -2698,6 +2738,9 @@ func tick(dt:float,player:Vector3,combat:bool):
 		if a.broken or not a.visible or a.world_hold!=0:continue
 		a.wall_time=maxf(0.,a.wall_time-dt)
 		a.recoil=maxf(0.,a.recoil-dt)
+		# A chair can be lifted between AI updates. Release the seated pose
+		# before the next draw even when this person's movement is throttled.
+		if a.post.get("seat",false) and not _spot_intact(a.post):_stand(a)
 		if a.position.y>.32:_check_footing(a)
 		if a.grappled and !a.free_fall:
 			a.rig=null
@@ -2758,7 +2801,7 @@ func tick(dt:float,player:Vector3,combat:bool):
 		a.damage_cd=maxf(0.,a.damage_cd-dt)
 		if a.free_fall:
 			_fall(a,dt)
-			if not a.free_fall:_walkspace.vehicle(a)
+			if not a.free_fall and not a.sinking:_walkspace.vehicle(a)
 		elif a.war and not a.moved:squad.drive(a,dt)
 		elif not a.parked or a.moved:_traffic(a,dt)
 	reactive.finish_airborne(airborne)
@@ -2769,19 +2812,19 @@ func tick(dt:float,player:Vector3,combat:bool):
 		a.damage_cd=maxf(0.,a.damage_cd-dt)
 		if a.free_fall:_fall(a,dt)
 		else:_settle(a,dt)
-		if a.item and not a.broken:_carry(a)
+		if a.item and not a.broken and not a.sinking:_carry(a)
 	if _alarm>0. and _siren_time<=0.:
 		var near:Citizen=null
 		var best:=150.
 		for car in cars:
-			if not car.police or car.broken or not car.visible:continue
+			if not car.police or car.sinking or car.broken or not car.visible:continue
 			var dist:=_player.distance_to(car.position)
 			if dist<best:near=car;best=dist
 		if near:siren.emit(near.position+Vector3.UP)
 		_siren_time=3.4
 	if fx and _alarm>0.:
 		for car in cars:
-			if car.police and car.visible and not car.broken and car.wear<.6 and car.position.distance_squared_to(_player)<8100.:
+			if car.police and car.visible and not car.sinking and not car.broken and car.wear<.6 and car.position.distance_squared_to(_player)<8100.:
 				var left:=sin(_clock*16.)>0.
 				fx.flash(car.position+Vector3.UP*(car.height*2.+.05)+car.basis.x*(.35 if left else -.35),1.5,Color(1.,.1,.12) if left else Color(.15,.3,1.),.8)
 	_ambient_damage(dt)

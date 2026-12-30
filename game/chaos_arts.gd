@@ -115,7 +115,7 @@ func step(dt:float):
 	if pulse<=0.:pulse=.047
 
 func _available(a)->bool:
-	return a.visible and !a.broken and !a.world_hold and !a.grappled and a!=g.magic.grab and a!=g.magic.host
+	return a.visible and !a.broken and !a.world_hold and !a.sinking and !a.grappled and a!=g.magic.grab and a!=g.magic.host
 
 func _valid(a,it)->bool:
 	return _available(a) and a.item==it and !g.magic.vortex_units.has(a)

@@ -6,7 +6,9 @@ const SURGE:=30.
 const WINDUP:=15.            # seconds until the charged clap lands
 const BREAK:=200.            # damage that stops it
 const PAUSE:=42.             # at least this long between two of them
-const BLOW:=100.             # and how far away it still throws her
+const FALLOFF:=100.          # full strength nearby, still dangerous across the map
+const DAMAGE_FAR:=65.
+const DAMAGE_NEAR:=90.
 const CONTACT:=1.27          # when the palms meet in the clap
 const CLOSE:=34.             # reach of the smaller clap
 const GRID:=Vector2i(22,16)  # the torn-off wall is made of half metre pieces
@@ -42,6 +44,8 @@ func clear():
 	shown=0.
 	surge=0.
 	guard=0.
+	guard_shown=0.
+	tremor=0.
 	rest=20.
 	drop()
 
@@ -75,7 +79,7 @@ func odds(list:Dictionary,far:float,high:float,ashore:bool):
 	if surge>0.:
 		if g.flying and high>4. and (g.body.position-b.core()).length()<CLOSE-6.:list.skyclap=10.
 		if slab.is_empty() and far>14.:list.peel=8.
-	elif rest<=0. and far<75.:list.storm=5. if ashore else 2.
+	elif rest<=0.:list.storm=5. if ashore else 2.
 
 ## True when it could start.
 func begin(kind:String)->bool:
@@ -94,7 +98,7 @@ func begin(kind:String)->bool:
 			rest=PAUSE
 			b.rig.play("storm")
 			g.sound.hulk_line("roar",1.6,.92,5.)
-			g.sound.cue("charged",b.core(),1.,.6)
+			g.sound.cue("charged",_thunder_origin(),1.,.6)
 			g.notice("Break Hulk's Guard!",3.2)
 			g.pop.panic(b.unit.position,70.)
 		"skyclap":
@@ -205,9 +209,18 @@ func _rampage(dt:float):
 
 # ---- the charged thunderclap ----
 
+## Keep the directional warning audible even on the other island.
+func _thunder_origin()->Vector3:
+	var eye:Vector3=g.camera.global_position
+	return eye+(b.core()-eye).limit_length(32.)
+
 func _gather(dt:float,here:Vector3,t:float):
 	b._face(dt,here,1.4)
 	b._walk(dt,Vector3.ZERO,0.)
+	# A collapsing floor can interrupt his charge and replace the attack plan.
+	if !charging():
+		guard=0.
+		return
 	var u:=clampf(t/WINDUP,0.,1.)
 	b.rig.rage=u
 	b.rig.maw=move_toward(b.rig.maw,.35+.5*u if t<WINDUP-.4 else .9,dt*3.)
@@ -227,19 +240,21 @@ func _gather(dt:float,here:Vector3,t:float):
 		var from:Vector3=foot+way*randf_range(6.,12.+20.*u)+Vector3.UP*randf_range(0.,5.)
 		g.fx.mote(from,((left if i%2 else right)-from)*1.7,.08+.1*u,.55,GAMMA)
 	g.fx.ring(foot,3.+3.*u+.3*sin(t*9.),Vector3.UP,.05+.1*u,GAMMA,.5+.4*u)
-	g.fx.ring(foot,maxf(6.,BLOW*.3*fposmod(-t*.5,1.)),Vector3.UP,.06,GAMMA,.22+.3*u)
+	g.fx.ring(foot,maxf(6.,30.*fposmod(-t*.5,1.)),Vector3.UP,.06,GAMMA,.22+.3*u)
 	if randf()<dt*(3.+16.*u):g.fx.lightning(left,right,.03+.07*u,GAMMA,.14)
 	if randf()<dt*(2.+9.*u):g.fx.lightning(left if randf()<.5 else right,foot+Vector3(randfn(0.,4.),0.,randfn(0.,4.)),.05+.05*u,GAMMA,.2)
 	b.plan.next-=dt
 	if b.plan.next>0.:return
 	b.plan.next=lerpf(1.25,.3,u)
-	g.sound.cue("pulse",b.core(),.7+.3*u,.55+.55*u)
-	g.sound.cue("rumble",b.core(),.5+.5*u,.6+.3*u)
+	var source:=_thunder_origin()
+	g.sound.cue("pulse",source,.7+.3*u,.55+.55*u)
+	g.sound.cue("rumble",source,.5+.5*u,.6+.3*u)
+	g.fx.kick=maxf(g.fx.kick,.05+.12*u)
+	g.fx.pulse=maxf(g.fx.pulse,.08+.15*u)
 	g.fx.wave(foot,7.+16.*u,GAMMA,.5)
 	# the ground gives way in a circle round him, so that he himself stays in sight
 	var crack:=foot+Vector3.RIGHT.rotated(Vector3.UP,randf()*TAU)*randf_range(6.,9.+7.*u)
 	g.fx.dust(crack,1.3+u,2)
-	g.fx.kick=maxf(g.fx.kick,(.03+.1*u)*maxf(.35,1.-b.unit.position.distance_to(g.body.position)/110.))
 	if u>.4:g.city.damage(crack,1.4+1.6*u,9.+10.*u)
 
 func _shatter():
@@ -252,15 +267,15 @@ func _shatter():
 	g.city.kit.fell(at,58.,60.)
 	for i in 3:g.fx.wave(at,60.+i*26.,GAMMA,1.+.3*i)
 	g.fx.spire(b.unit.position,6.,46.,GAMMA,1.7)
-	g.sound.cue("far_thunder",at,1.,.7)
+	g.sound.cue("far_thunder",_thunder_origin(),1.,.7)
 	g.freeze=.09
 	g.fx.kick=.6
 	var gap:Vector3=g.body.position-at
-	if gap.length()>BLOW:return
 	if g.magic.host:g.magic.unhost()
-	var near:float=1.-gap.length()/BLOW
-	g.harm(lerpf(14.,44.,near),at)
-	if !b.on or g.caught:return
+	var near:=1.-clampf(gap.length()/FALLOFF,0.,1.)
+	var impact:Vector3=g.body.position+Vector3.UP-gap.normalized()
+	g.harm(lerpf(DAMAGE_FAR,DAMAGE_NEAR,near),impact)
+	if !b.on or g.caught or g.life<=0.:return
 	# no shield is heavy enough to stand still in this
 	g.knock(((gap*FLAT).normalized()+Vector3.UP*.34).normalized()*lerpf(46.,78.,near))
 
@@ -340,7 +355,13 @@ func _rip(dt:float,t:float):
 		var hand:Vector3=b.rig.palm(randf()<.5)
 		g.fx.dust(hand,.9,2)
 		b._shards(hand,1)
-	if slab.has("held"):_hold(dt)
+	if slab.has("held"):
+		_hold(dt)
+		# If Wanda shatters the wall in his hands, there is nothing left to hurl.
+		if slab.is_empty():
+			b.poise=0.
+			b._done(.25)
+			return
 	if !b.rig.busy() and t>3.4:b._done(.7)
 
 func _dig():

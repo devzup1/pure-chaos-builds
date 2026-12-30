@@ -28,7 +28,7 @@ func _snapshot(a)->Array:
 func _record():
 	var where=g.body.position
 	for a in g.pop.cars:
-		if !a.visible or a.world_hold!=0 or a.position.distance_squared_to(where)>78.*78.:
+		if !a.visible or a.sinking or a.world_hold!=0 or a.position.distance_squared_to(where)>78.*78.:
 			cars.erase(a)
 			continue
 		if a.broken:continue

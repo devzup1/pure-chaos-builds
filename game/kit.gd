@@ -12,6 +12,7 @@ class Item:
 	var cell : Vector2i
 	var gone := false
 	var loose := false
+	var sinking := false
 	var carried := false
 	var past : Transform3D # where it was one update ago, while loose or carried
 	var moved := false
@@ -47,6 +48,15 @@ class Visibility:
 	var _reach:Array
 	var _seen:Array
 	var heights:=PackedFloat32Array()
+	var bounds:Array[AABB]=[]
+	var head:=Vector3.INF
+	var centre:=Vector3.INF
+
+	# Protect both the eyes and the centre of the shot. Leave objects
+	# elsewhere in the frame, including the street behind the subject.
+	func covers(eye:Vector3,box:AABB) -> bool:
+		var margin:=box.grow(.3)
+		return margin.has_point(eye) or margin.intersects_segment(eye,head) or margin.intersects_segment(eye,centre)
 
 	func _crowding(it:Item,eye:Vector3,ahead:Vector3,depth:float) -> float:
 		if eye.distance_squared_to(it.xf.origin) > 900.:
@@ -56,7 +66,7 @@ class Visibility:
 		var crown := it.xf.basis.y.length()*.3
 		return 1.-smoothstep(crown+.6,crown+2.6,pair[0].distance_to(pair[1]))
 
-	func collect(view:Transform3D,cone:float,quality:int,filming:bool,subject:float) -> void:
+	func collect(view:Transform3D,cone:float,quality:int,filming:bool,subject:float,framed:bool) -> void:
 		for list in _seen:
 			list.clear()
 		var eye := view.origin
@@ -89,6 +99,7 @@ class Visibility:
 						continue
 					if d > 60.0 and to.dot(ahead) < sqrt(d)*cone:
 						continue
+					if framed and d<900. and covers(eye,it.xf*bounds[it.kind]):continue
 					_seen[it.kind*3+(0 if d < r[0]*q else 1)].append(it)
 		# The seated people have a longer draw range than small furniture. Keep
 		# their support visible at low LOD past the normal furniture cutoff.
@@ -96,6 +107,7 @@ class Visibility:
 			if it.gone or it.moved:
 				continue
 			var d := it.xf.origin.distance_squared_to(eye)
+			if framed and d<900. and covers(eye,it.xf*bounds[it.kind]):continue
 			if d < 192.*192.:
 				_seen[it.kind*3+(0 if d < _reach[it.kind][0]*q else 1)].append(it)
 		for it in _woods:
@@ -142,7 +154,9 @@ var _leafy : ShaderMaterial
 var _clock := 0.0
 var _last := Transform3D()
 var _dirty := true
+var _seat_dirty := false
 var filming := false     # a cutscene is on: trees that crowd the lens vanish. In play a trace of them stays
+var _framed := false
 var strained := false # the machine is falling behind: changes wait for the regular refresh
 var subject := 4.5       # metres from the lens to the hero
 var rng := RandomNumberGenerator.new()
@@ -211,6 +225,7 @@ func _init() -> void:
 	_visibility._tree=_tree
 	_visibility._reach=_reach
 	_visibility._seen=_seen
+	for meshes in _meshes:_visibility.bounds.append(meshes[0].get_aabb())
 	_visibility.heights.resize(_meshes.size())
 	for kind in [names.maple,names.oak]:
 		_visibility.heights[kind]=_meshes[kind][0].get_aabb().size.y
@@ -342,6 +357,9 @@ func seat_use(it:Item,change:int) -> void:
 	if users<=0:
 		_occupied.erase(it)
 	else:
+		# A just-furnished shop can put its people on screen before the
+		# next furniture refresh. Upload the seats in that same picture.
+		if not _occupied.has(it):_seat_dirty=true
 		_occupied[it]=users
 	_dirty = true
 
@@ -396,6 +414,7 @@ func _upright(it:Item) -> bool:
 	return it.xf.basis.y.normalized().y > .16
 
 func fling(it:Item,vel:Vector3) -> void:
+	if it.sinking:return
 	walkspace.forget(it)
 	it.vel = vel
 	it.spin = Vector3(rng.randf_range(-1,1),rng.randf_range(-.5,.5),rng.randf_range(-1,1))*(.9 if _tree[it.kind]==1 else clampf(vel.length()*.55,.8,7.))
@@ -480,6 +499,7 @@ func mend(it:Item) -> void:
 	it.xf = it.home
 	it.moved = false
 	it.loose = false
+	it.sinking = false
 	it.gone = false
 	it.shattered = false
 	if it.owner and it.owner.has_method("restore_mount") and not it.owner.restore_mount(it):
@@ -541,6 +561,13 @@ func tick(dt:float) -> void:
 			loose.remove_at(i)
 			continue
 		it.age += dt
+		if it.sinking:
+			it.vel = city.sinking_velocity(it.vel,dt)
+			it.xf.origin += it.vel*dt
+			if bounds_of(it).end.y < city.HIDDEN_BY_WATER:
+				drop([it])
+				loose.remove_at(i)
+			continue
 		it.vel.y = maxf(-65.,it.vel.y-19.0*dt)
 		var mesh_box : AABB = _meshes[it.kind][0].get_aabb()
 		var bounds := bounds_of(it)
@@ -563,6 +590,16 @@ func tick(dt:float) -> void:
 		if turn > .01:
 			it.xf.basis = Basis(it.spin/turn,turn*dt)*it.xf.basis
 		var projected := Transform3D(it.xf.basis,o)*mesh_box
+		if projected.position.y<=city.SEA:
+			var from := bounds.get_center()
+			from.y = bounds.position.y
+			var foot := projected.get_center()
+			foot.y = projected.position.y
+			if city.enter_water(from,foot,clampf(.4+projected.size.length()*.13,.45,1.6)):
+				it.xf.origin = o
+				it.vel *= Vector3(.18,1.,.18)
+				it.sinking = true
+				continue
 		var bottom := projected.position.y-o.y
 		var rest := false
 		if it.vel.y <= 0. or o.y+bottom<bounds.position.y:
@@ -660,14 +697,25 @@ func _shown(it:Item) -> Transform3D:
 func draw(cam:Camera3D,spare:=true) -> void:
 	begin_draw(cam,spare,false)
 
+func frame_subject(head:Vector3,centre:Vector3) -> void:
+	_visibility.head=head
+	_visibility.centre=centre
+
+func covers_subject(eye:Vector3,box:AABB) -> bool:
+	return _visibility.covers(eye,box)
+
 func begin_draw(cam:Camera3D,spare:bool,parallel:=true) -> int:
 	var view := cam.global_transform
 	var turned := 1.0-view.basis.z.dot(_last.basis.z)
 	var gone := view.origin.distance_squared_to(_last.origin)
 	# A camera cut, blink or fast orbit can expose a different set of props
 	# before the normal 20 Hz refresh. Never reuse the old view across a cut.
-	var cut := gone > 36.0 or turned > .06
-	if not cut and (not spare or (_dirty and strained and _clock < .05) or (not _dirty and (_clock < .05 or (turned < .0004 and gone < .04)))):
+	# Moving objects can cross a close-up in a single frame. Rebuild
+	# the visible list on the return to gameplay even if the eye is still.
+	var framed:bool=filming and city.stage!=Vector3.INF and _visibility.head!=Vector3.INF
+	var cut := gone > 36.0 or turned > .06 or framed or _framed
+	_framed=framed
+	if not cut and not _seat_dirty and (not spare or (_dirty and strained and _clock < .05) or (not _dirty and (_clock < .05 or (turned < .0004 and gone < .04)))):
 		for list in [loose,_held]:
 			for it : Item in list:
 				if it.slot >= 0:
@@ -678,9 +726,10 @@ func begin_draw(cam:Camera3D,spare:bool,parallel:=true) -> int:
 			it.slot = -1
 	_clock = 0.0
 	_dirty = false
+	_seat_dirty = false
 	_last = view
 	var cone := cos(minf(deg_to_rad(cam.fov)*.5*1.95+.2,1.5))
-	var collect := _visibility.collect.bind(view,cone,quality,filming,subject)
+	var collect := _visibility.collect.bind(view,cone,quality,filming,subject,framed)
 	if parallel:
 		return WorkerThreadPool.add_task(collect,false,"City visibility")
 	collect.call()

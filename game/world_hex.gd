@@ -119,7 +119,7 @@ func _blossom():
 	var cars=0
 	var people=0
 	for a in g.pop.targets:
-		if a.broken or !a.visible or a.world_hold or a.kind=="boss" or a==g.magic.grab or a==g.magic.host or a.grappled:continue
+		if a.broken or a.sinking or !a.visible or a.world_hold or a.kind=="boss" or a==g.magic.grab or a==g.magic.host or a.grappled:continue
 		var p=g.magic.mid(a)
 		if p.distance_squared_to(at)>r*r:continue
 		if a.kind=="person":

@@ -14,7 +14,8 @@ var _patch:=MeshInstance3D.new()
 var _glass:=ColorRect.new()
 var _screen:=ShaderMaterial.new()
 var _spray:=GPUParticles3D.new()
-var _splash:=GPUParticles3D.new()
+var _splashes:Array[GPUParticles3D]=[]
+var _next_splash:=0
 var _geyser:=GPUParticles3D.new() # a column of water thrown up by something heavy
 var _boil:=GPUParticles3D.new()
 var _drops:=ShaderMaterial.new()
@@ -57,17 +58,21 @@ func setup(game):
 	way.direction=Vector3(0.,1.,.3)
 	way.spread=21.
 	way.gravity=Vector3(0,-6.5,0)
-	_emitter(_splash,420,1.1,Vector2(.15,.6),.6)
-	var up:ParticleProcessMaterial=_splash.process_material
-	up.emission_shape=ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-	up.emission_sphere_radius=.7
-	up.direction=Vector3.UP
-	up.spread=38.
-	up.initial_velocity_min=3.
-	up.gravity=Vector3(0,-15.,0)
-	_splash.one_shot=true
-	_splash.explosiveness=.93
-	_splash.emitting=false
+	# Several things can hit the bay in one step. Keep their spray independent.
+	for i in 5:
+		var emitter:=GPUParticles3D.new()
+		_emitter(emitter,420,1.1,Vector2(.15,.6),.6)
+		var up:ParticleProcessMaterial=emitter.process_material
+		up.emission_shape=ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+		up.emission_sphere_radius=.7
+		up.direction=Vector3.UP
+		up.spread=38.
+		up.initial_velocity_min=3.
+		up.gravity=Vector3(0,-15.,0)
+		emitter.one_shot=true
+		emitter.explosiveness=.93
+		emitter.emitting=false
+		_splashes.append(emitter)
 	_emitter(_geyser,1900,3.1,Vector2(.7,2.6),.85)
 	_geyser.visibility_aabb=AABB(Vector3(-60,-10,-60),Vector3(120,90,120))
 	var jet:ParticleProcessMaterial=_geyser.process_material
@@ -126,18 +131,20 @@ func _emitter(node:GPUParticles3D,count:int,life:float,size:Vector2,alpha:float)
 	node.draw_pass_1.material=_drops
 	add_child(node)
 
-func _burst(at:Vector3,size:float):
+func splash(at:Vector3,size:float):
 	_ring=Vector4(at.x,at.z,0.,size)
-	_splash.global_position=Vector3(at.x,g.city.SEA+.1,at.z)
-	_splash.amount_ratio=clampf(size,.25,1.)
-	_splash.process_material.initial_velocity_max=5.+8.*size
-	_splash.restart()
+	var emitter:=_splashes[_next_splash]
+	_next_splash=(_next_splash+1)%_splashes.size()
+	emitter.global_position=Vector3(at.x,g.city.SEA+.1,at.z)
+	emitter.amount_ratio=clampf(size,.25,1.)
+	emitter.process_material.initial_velocity_max=5.+8.*size
+	emitter.restart()
 	g.sound.cue("splash",at,clampf(.45+.6*size,0.,1.15),1.12-.3*size)
 	g.fx.kick=maxf(g.fx.kick,.1*size)
 
 ## Something the size of Hulk going in (1.5) or coming out again (3).
 func plunge(at:Vector3,size:float):
-	_burst(at,size)
+	splash(at,size)
 	_boil.emitting=false
 	var top:=Vector3(at.x,g.city.SEA+.1,at.z)
 	var jet:ParticleProcessMaterial=_geyser.process_material
@@ -177,8 +184,8 @@ func tick(dt:float):
 	var now:bool=open and h<-.9
 	if now!=under:
 		under=now
-		_burst(at,clampf(.3+v.length()/45.,.35,1.15))
-	if under and !g.flying and !g.body.is_on_floor():
+		splash(at,clampf(.3+v.length()/45.,.35,1.15))
+	if under and g.life>0. and !g.flying and !g.body.is_on_floor():
 		# The water catches her: no sinking like a stone.
 		g.flying=true
 		g.flight_time=.5

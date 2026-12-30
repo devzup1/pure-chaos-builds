@@ -66,10 +66,18 @@ namespace PureChaos
             firstCheck = false;
             if (managedByItch) return;
             if (UpdateResult == "--updated")
-                updateStatus.Text = "Updated to " + version;
+                ShowUpdated();
             else if (UpdateResult == "--update-failed")
                 updateStatus.Text = "Update could not finish. You can play the installed version.";
             else StartCheck();
+        }
+
+        private void ShowUpdated()
+        {
+            updateStatus.Text = "Updated to " + version;
+            string notes = ChangelogPage.ReadNotes(Program.Root, version);
+            if (notes.Length > 0)
+                ShowPage(new ChangelogPage(scale, version, notes, ReturnHome, Play));
         }
 
         private void Busy(bool active)
@@ -138,6 +146,7 @@ namespace PureChaos
             var error = task.Exception;
             if (IsDisposed || source != pending) return;
             bool cancelled = source.IsCancellationRequested || task.IsCanceled;
+            bool installed = false;
             pending = null;
             source.Dispose();
             try
@@ -170,9 +179,9 @@ namespace PureChaos
                 {
                     task.Result.Commit();
                     version = Program.GameVersion();
-                    updateStatus.Text = "Updated to " + version;
                     Invalidate();
                     task.Result.Recover();
+                    installed = true;
                 }
             }
             catch (Exception)
@@ -180,6 +189,7 @@ namespace PureChaos
                 updateStatus.Text = "Close any running game and retry from Updates.";
             }
             Busy(false);
+            if (installed) ShowUpdated();
         }
     }
 }

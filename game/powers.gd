@@ -13,6 +13,7 @@ var phase=0.
 var muzzle=Vector3.ZERO
 var charging=false
 var charge=0.
+const SHOT_WINDUP_GAIN:=.7
 var hold_action=""
 var grab=null
 var grip_distance=10.2
@@ -176,6 +177,31 @@ func reset_arts():
 	arts.reset()
 	weaving.clear()
 
+## A fight retry keeps the equipped spell and the world it was cast in.
+func reset_for_retry():
+	reset_arts()
+	blast.stop()
+	missiles.clear()
+	field_units.clear()
+	vortex_units.clear()
+	field=0.
+	vortex=0.
+	storm=0.
+	warp=0.
+	g.city.warp(warp_center,0.)
+	awake=0.
+	blast_factor=1.
+	guardian=false
+	guard_left=0.
+	guard_hit=0.
+	focus=null
+	cast=-1
+	phase=0.
+	cooldown=0.
+	thunder_delay=0.
+	thunder_rest=0.
+	rush.reset()
+
 func arm():
 	if not grab:return
 	if armed:return
@@ -242,7 +268,7 @@ func target(skill:int,limit=100.):
 	var best=null
 	var score=100000.
 	for a in pop.targets:
-		if a.world_hold:continue
+		if a.world_hold or a.sinking:continue
 		if !a.visible and !(skill==10 and a.broken):continue
 		if a.broken and skill!=10:continue
 		if skill in [6,7] and a.kind!="person":continue
@@ -323,7 +349,7 @@ func activate(skill:int,action="cast"):
 	if casts.size()>40:casts.pop_front()
 	var src=mana()
 	var pos=aim
-	var locked:bool=focus and !focus.broken and !focus.world_hold and selected==skill
+	var locked:bool=focus and !focus.broken and !focus.world_hold and !focus.sinking and selected==skill
 	if locked:pos=mid(focus)
 	var dir=(pos-src).normalized()
 	blast_factor=1.65 if awake>0 else 1.
@@ -370,7 +396,7 @@ func activate(skill:int,action="cast"):
 			hold_action=action
 			grab=a
 			grip_distance=10.2
-			if skill==1:sfx.cue("pulse",src,.47,.93)
+			if skill==1:sfx.cue("pulse",src,.47*SHOT_WINDUP_GAIN,.93)
 			else:sfx.cue("grip",src,.73,.86 if grab.kind=="car" else 1.)
 			if grab:
 				arts.detach(grab)
@@ -553,7 +579,7 @@ func impact(pos:Vector3,radius:float,push:float,weight:float,way:=Vector3.ZERO):
 	if g.city.has_method("damage"):g.city.damage(center,radius,push,radius>=7.)
 	pop.panic(center,maxf(15.,radius*1.85))
 	for a in pop.targets:
-		if !a.visible or a.broken or a.world_hold or a==grab or a in weaving.salvo:continue
+		if !a.visible or a.broken or a.sinking or a.world_hold or a==grab or a in weaving.salvo:continue
 		var d=mid(a)-center
 		var near_=maxf(0.,d.length()-(girth(a) if a.kind in ["heli","boss"] else 0.))
 		if near_>radius:continue
@@ -610,7 +636,7 @@ func projectiles(dt):
 			speed=maxf(speed,shot[1].length())
 		bounds=bounds.grow(3.5+speed*dt)
 		for obj in pop.targets:
-			if obj.broken or obj.world_hold or !obj.visible:continue
+			if obj.broken or obj.sinking or obj.world_hold or !obj.visible:continue
 			var center:=mid(obj)
 			if !bounds.has_point(center):continue
 			foes.append(obj)
@@ -739,7 +765,9 @@ func step(dt:float,real_dt:float):
 		var building=charge<1.
 		charge=minf(1.,charge+dt*.86)
 		var palm=g.hero.hand(false)
-		if building and charge==1.:sfx.cue("spark",palm,.46,.88 if grab else 1.18)
+		if building and charge==1.:
+			var gain:=.46*SHOT_WINDUP_GAIN if cast==1 else .46
+			sfx.cue("spark",palm,gain,.88 if grab else 1.18)
 		if slab:
 			weaving.slab_hold(dt)
 		elif grab:
@@ -759,7 +787,7 @@ func step(dt:float,real_dt:float):
 		if field<=0.:sfx.cue("release",field_origin,.48,.95)
 		for item in field_units:
 			var a=item[0]
-			if a==grab or a.broken or a.world_hold or a in vortex_units or a in weaving.salvo:continue
+			if a==grab or a.broken or a.sinking or a.world_hold or a in vortex_units or a in weaving.salvo:continue
 			var p=item[1]+Vector3.UP*sin(t*1.8+item[2])*.47
 			pop.suspend(a,p,.14)
 			fx.flash(mid(a),2.7,fx.LILAC,.53)
@@ -797,7 +825,7 @@ func step(dt:float,real_dt:float):
 			if randf()<.67:
 				var nearest=18.
 				for a in pop.targets:
-					if a.broken or !a.visible:continue
+					if a.broken or a.sinking or !a.visible:continue
 					var d=mid(a).distance_to(target_pos)
 					if d<nearest:
 						nearest=d

@@ -3,6 +3,9 @@ extends RefCounted
 const SCALE=1.6          # pixels to the metre
 const AREA=Rect2(-320,-320,1360,640) # what the picture covers
 const R=112.             # radius on the 1080p layout
+const SIGHT_OPACITY:=.40
+const ALERT_RED:=Color("ff334e")
+const ALERT_BLUE:=Color("327dff")
 const FOOD=["cafe","bar","restaurant","grocery"]
 const TONE={water=Color("16303f"),road=Color("3a3944"),walk=Color("625c67"),park=Color("48704a"),wall=Color("aa9e9c"),rubble=Color("6b4238"),food=Color("ffb45c"),shop=Color("58d6c9"),home=Color("fff4eb")}
 var image:Image
@@ -57,6 +60,24 @@ func tick(dt:float,city,height:float,speed:float):
 func place(at:Vector3,hero:Vector3,yaw:float)->Vector2:
 	return Vector2(at.x-hero.x,at.z-hero.z).rotated(yaw)*R/metres
 
+## Use the actual unit position, even when its icon is pinned to the rim.
+func _sight(ui,w,a,hero:Vector3,yaw:float,mid:Vector2,rim:PackedVector2Array,tint:Color):
+	var offset:=place(a.position,hero,yaw)
+	var reach:float=w.sight_range(a)*R/metres
+	if offset.length()>R+reach:return
+	var origin:=mid+offset
+	var heading:float=w.sight_direction(a).angle()+yaw
+	var half:float=w.SIGHT_HALF_ANGLE
+	var fan:=PackedVector2Array([origin])
+	for i in 13:
+		fan.append(origin+Vector2.from_angle(heading+lerpf(-half,half,i/12.))*reach)
+	var color:=Color(tint,SIGHT_OPACITY)
+	if offset.length()+reach<=R:
+		ui.draw_colored_polygon(fan,color)
+	else:
+		for clipped in Geometry2D.intersect_polygons(fan,rim):
+			if clipped.size()>=3:ui.draw_colored_polygon(clipped,color)
+
 func draw(ui,g,mid:Vector2):
 	if !picture:return
 	var hero=g.magic.host.position if g.magic.host else g.body.position
@@ -69,8 +90,21 @@ func draw(ui,g,mid:Vector2):
 		uv.append((w-AREA.position)/AREA.size)
 	ui.draw_circle(mid,R+5.,Color(ui.DK,.8),true,-1.,true)
 	ui.draw_colored_polygon(pts,Color(1,1,1,.93),uv,picture)
+	if g.combat and !g.wanted.boss.on and g.wanted.seen:
+		# Tint the map itself, underneath the markers and compass.
+		var phase:=.5-.5*cos(g.seconds*TAU*1.2)
+		var tint:=ALERT_RED.lerp(ALERT_BLUE,smoothstep(.15,.85,phase))
+		ui.draw_colored_polygon(pts,Color(tint,SIGHT_OPACITY))
+	elif g.combat and !g.wanted.boss.on:
+		# Draw the fields beneath all the markers. Foot patrols have no cone.
+		for a in g.wanted._vehicles:
+			if g.wanted.can_scan(a):
+				_sight(ui,g.wanted,a,hero,g.yaw,mid,pts,Color("4f9bff") if a.police else Color("ffc170"))
+		for a in g.wanted.units:
+			if g.wanted.can_scan(a):
+				_sight(ui,g.wanted,a,hero,g.yaw,mid,pts,ui.RED)
 	for car in g.pop.cars:
-		if !car.visible or car.broken or car.wear>=.84:continue
+		if !car.visible or car.sinking or car.broken or car.wear>=.84:continue
 		var responding:bool=g.combat and car.war and !car.moved and car.job!=""
 		if !responding and (!car.police or g.combat):continue
 		var p=place(car.position,hero,g.yaw)

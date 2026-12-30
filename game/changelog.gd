@@ -1,6 +1,13 @@
 extends RefCounted
 ## Release highlights, newest first. The full notes ship with the Windows build.
 const NOTES={
+	"2.11.14": [
+		"Game Over follows Wanda's landing. Restart during the Hulk fight returns you to the start of the fight in the same city.",
+		"Banner's camera stays clear. Hulk breaks streetlights. His charged clap deals 65 to 90 damage across the map. Smash reaches 38 metres.",
+		"Hulk leaps off docks and through buildings. When launched, he bounces three times and slides. He cancels interrupted throws.",
+		"Patrols spot Wanda in flight. In Seen, the minimap flashes red and blue. Five seconds out of sight restores Searching and vision cones.",
+		"Landing ends Awakening's flight effects. PlayPureChaos shows changes after updates. Motion blur is stronger and charged shots are quieter."
+	],
 	"2.11.13": [
 		"PlayPureChaos shows a progress bar and percentage while an update downloads.",
 		"The bar stays full while the launcher verifies the download. You can cancel to play offline."

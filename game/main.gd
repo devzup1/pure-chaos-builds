@@ -105,6 +105,7 @@ var tumble=-1.      # seconds since a blow threw her; below zero she has control
 var downed=0.       # seconds left on the ground
 var caught=false    # held by something bigger
 const DOWNED=1.75
+const DEFEAT_SETTLE=.72 # time for the landing pose before the game over screen
 var audit=null
 var preview_origin=Vector3(4.,32.,15.)
 var preview=false
@@ -217,6 +218,7 @@ func _ready():
 	set_hour(config.get_value("world","hour",15.5))
 	add_child(sea)
 	sea.setup(self)
+	city.splash.connect(sea.splash)
 	add_child(shock)
 	shock.setup(self)
 	glide.setup(self)
@@ -401,7 +403,7 @@ func switch_page(next:String):
 	page=next
 	shutter.playing=page=="play"
 	frame_watch.reset()
-	preview=page=="title" or page=="looks" or (page!="play" and page!="pause" and previous_page=="title")
+	preview=page=="title" or page=="looks" or (page in ["options","keys","guide","changelog"] and previous_page=="title")
 	if !testing:Input.mouse_mode=Input.MOUSE_MODE_CAPTURED if page=="play" else Input.MOUSE_MODE_VISIBLE
 	ui.enter_page()
 	if page in ["title","changelog"]:
@@ -412,6 +414,7 @@ func switch_page(next:String):
 		title_stage.enter(self)
 		return
 	if title_stage:title_stage.leave(self)
+	if page=="game_over":return # keep the final landing view behind the menu
 	if page=="play":
 		if title_stage:
 			title_stage.queue_free()
@@ -434,6 +437,9 @@ func switch_page(next:String):
 
 func new_game(battle:bool):
 	steady()
+	life=100.
+	safe=0.
+	pain=0.
 	hero.reset_dive()
 	combat=battle
 	wanted.begin(battle)
@@ -454,6 +460,30 @@ func new_game(battle:bool):
 	notice("Starlake   /   "+("Combat" if combat else "Free roam"),2.2)
 	sound.cue("launch",PERCH,.58,1.08)
 
+func retry_hulk():
+	steady()
+	hero.reset_after_fall()
+	magic.reset_for_retry()
+	life=100.
+	pain=0.
+	freeze=0.
+	punch=0.
+	dash_time=0.
+	coasting=false
+	jump_grace=0.
+	aiming=0.
+	note_time=0.
+	body.velocity=Vector3.ZERO
+	shock.fronts.clear()
+	fx.kick=0.
+	fx.pulse=0.
+	for path in fx.trail:path.clear()
+	wanted.boss.retry()
+	stance_yaw=facing
+	spam_off=Input.is_action_pressed("pc_cast")
+	wheel_button_lock=Input.is_action_pressed("pc_ascend") or Input.is_action_pressed("pc_descend")
+	switch_page("play")
+
 func restart(home=false):
 	magic.reset_arts()
 	save()
@@ -462,7 +492,7 @@ func restart(home=false):
 	get_tree().reload_current_scene()
 
 func _notification(what):
-	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and ready_for_input and page=="play" and !testing:switch_page("pause")
+	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and ready_for_input and page=="play" and life>0. and !testing:switch_page("pause")
 	if what==NOTIFICATION_WM_CLOSE_REQUEST and ready_for_input:shutdown()
 
 func shutdown():
@@ -553,6 +583,7 @@ func _input(e):
 	if page!="play":
 		ui.handle(e)
 		return
+	if life<=0.:return
 	if e.is_action_released("pc_cast") or (e is InputEventMouseButton and e.button_index==MOUSE_BUTTON_LEFT and !e.pressed):spam_off=false
 	if ui.lesson_input(e):return
 	if e is InputEventJoypadMotion and e.axis in [JOY_AXIS_TRIGGER_LEFT,JOY_AXIS_TRIGGER_RIGHT]:
@@ -765,7 +796,7 @@ func _shot(origin,dest,hurt:=8.,miss:=.4):
 
 ## Damage from anything. True when it got through the shield.
 func harm(amount:float,point:Vector3,push:=Vector3.ZERO)->bool:
-	if !combat or staged():return false
+	if !combat or life<=0. or staged():return false
 	if magic.guardian or dash_time>0.:
 		sound.cue("shield_hit",point,.8)
 		magic.guard_hit=.3
@@ -774,30 +805,35 @@ func harm(amount:float,point:Vector3,push:=Vector3.ZERO)->bool:
 	if safe>0.:return false
 	if magic.awake>0.:amount*=.5
 	sound.cue("hit",point,.7,.82)
-	life-=amount
+	life=maxf(0.,life-amount)
 	safe=.3
 	pain=.48
 	fx.kick=maxf(fx.kick,.127)
 	hero.jolt(hero.global_basis.orthonormalized().transposed()*(hero.global_position+Vector3.UP-point).normalized()*minf(1.5,.4+amount*.05))
-	if push.length()>=15.:knock(push)
+	if life==0.:_defeat(push)
+	elif push.length()>=15.:knock(push)
 	elif push!=Vector3.ZERO and !magic.host:body.velocity+=push
-	if life<=0:
-		steady()
-		life=100.
-		safe=4.
-		body.position=START
-		body.velocity=Vector3.ZERO
-		flying=false
-		magic.unhost()
-		sound.cue("blast",START,.96)
-		magic.impact(START,14.,30.,1.4)
-		wanted.clear()
-		notice("Reconstituted at Meridian Square",3.)
 	return true
+
+func _defeat(push:Vector3):
+	if caught:wanted.boss._let_go(Vector3.ZERO)
+	magic.unhost()
+	magic.awake=0.
+	magic.cinema=0.
+	magic.cast=-1
+	lift_time=0.
+	lift_here=null
+	looking=false
+	wanted.shells.clear()
+	var velocity:Vector3=push if push.length()>=15. else (body.velocity+push).limit_length(18.)
+	_start_fall(velocity)
 
 ## Thrown: no steering until she lands or catches herself.
 func knock(push:Vector3):
-	if magic.host or caught or staged():return
+	if life<=0. or magic.host or caught or staged():return
+	_start_fall(push)
+
+func _start_fall(push:Vector3):
 	magic.cancel_hold()
 	if wheel:_close_wheel(false)
 	flying=false
@@ -866,7 +902,7 @@ func _reel(dt):
 	var v=body.velocity
 	if tumble>=0.:
 		tumble+=dt
-		if (jump and tumble>.2) or sea.under or tumble>9.:
+		if life>0. and ((jump and tumble>.2) or sea.under or tumble>9.):
 			recover()
 			return
 		v*=exp(-dt*.12)
@@ -874,25 +910,29 @@ func _reel(dt):
 		v.y=maxf(-MAX_FALL,v.y-(3. if v.length()>13. and city.under_roof(body.position) else 24.)*dt)
 	else:
 		downed-=dt
+		if life<=0.:return
 		if jump:downed=minf(downed,hero.RISE)
 		v.x=move_toward(v.x,0.,dt*32.)
 		v.z=move_toward(v.z,0.,dt*32.)
 		v.y=-.6 if body.is_on_floor() else maxf(-MAX_FALL,v.y-24.*dt)
-	hero.lie(downed)
+	if life>0.:hero.lie(downed)
 	v=contacts.move(self,dt,v,Vector3.ZERO,false,false)
-	if tumble>.12 and body.is_on_floor():
+	_place()
+	# The bay has a depth limit instead of a collision shape for the seabed.
+	var landed:bool=body.is_on_floor() or (life==0. and body.position.y<=city.BED)
+	if tumble>=0. and (tumble>.12 or life==0.) and landed:
 		var hard=clampf(v.length()/40.,.3,1.)
 		tumble=-1.
-		downed=DOWNED
+		downed=DEFEAT_SETTLE if life==0. else DOWNED
 		coasting=false
-		body.velocity*=Vector3(.5,0.,.5)
+		if life==0.:body.velocity=Vector3.ZERO
+		else:body.velocity*=Vector3(.5,0.,.5)
 		hero.drop()
 		fx.kick=maxf(fx.kick,.16*hard)
 		fx.dust(body.position,2.5,7)
 		fx.wave(body.position+Vector3.UP*.08,5.*hard)
 		sound.cue("land",body.position,1.,.8)
 		sound.cue("hit",body.position,.7*hard,.7)
-	_place()
 
 func _crash(pos:Vector3,strength:float):
 	sound.cue("hit",pos,clampf(strength*.52,.18,.64),.75)
@@ -1205,7 +1245,7 @@ var battle_lod:=0. # Small visual concessions for overlapping powers and intensi
 var street_dt:=0. # how far the crowd and the rubble are behind
 func _process(delta):
 	if _waiting_for_dlss:_apply_upscaling()
-	shutter.shutter=clampf(.00265/maxf(.001,delta),.13,.5)
+	shutter.shutter=clampf(.00315/maxf(.001,delta),.155,.56)
 	if !ready_for_input:return
 	if page!="play":
 		pop.part=1.
@@ -1243,7 +1283,7 @@ func _process(delta):
 
 ## The right stick turns the view, a little for every picture.
 func _look(dt:float):
-	if !gamepad or wheel or wheel_stick_lock or magic.cinema>0.:return
+	if life<=0. or !gamepad or wheel or wheel_stick_lock or magic.cinema>0.:return
 	var a=pad.aim()
 	yaw-=a.x*dt*3.15
 	pitch=clampf(pitch-a.y*dt*2.22,-1.34,1.29)
@@ -1262,6 +1302,7 @@ func _update(delta):
 		new_game(battle)
 	var real_dt=minf(delta,.05)
 	seconds+=real_dt
+	if page=="play" and life==0. and tumble<0. and downed<=0.:switch_page("game_over")
 	if page!="play":
 		fx.blind=false
 		if page in ["title","changelog"]:
@@ -1304,7 +1345,7 @@ func _update(delta):
 	dash_time-=dt
 	# Keep the existing faster recovery after a lull. Combat healing
 	# uses simulation time, so the wheel cannot accelerate it.
-	if life<100.:
+	if life>0. and life<100.:
 		var rate:=REGEN_REST if safe< -4. else REGEN_FIGHT
 		if magic.awake>0.:rate+=REGEN_AWAKENING_BONUS
 		life=minf(100.,life+dt*rate)
@@ -1329,14 +1370,15 @@ func _update(delta):
 	city.chip_limit=([160,260,370,580] if busy else [180,320,520,700])[quality]
 	fx.start(dt)
 	sky_works.tick(dt)
-	if !use_lift(real_dt):movement(dt)
+	if life==0. or !use_lift(real_dt):movement(dt)
 	if wheel_button_lock and !Input.is_action_pressed("pc_ascend") and !Input.is_action_pressed("pc_descend"):wheel_button_lock=false
 	room_light(real_dt)
 	minimap.tick(real_dt,city,body.position.y,body.velocity.length())
 	if !wheel and !magic.host and !reeling() and !staged() and !spam_off and !Loading.up and Input.is_action_pressed("pc_cast") and !magic.charging:magic.activate(0)
 	if magic.charging and !Input.is_action_pressed("pc_"+magic.hold_action) and !testing:magic.release()
 	var t_magic=Time.get_ticks_usec()
-	magic.step(dt,real_dt)
+	if life>0.:magic.step(dt,real_dt)
+	else:magic.rush.tick(dt)
 	var t_hero=Time.get_ticks_usec()
 	var act=wanted.boss.hero_cast() if wanted.boss.beaming() else [magic.cast,magic.phase]
 	hero.animate(dt,hero.global_basis.orthonormalized().transposed()*body.velocity,flying,body.is_on_floor(),gaze_pitch,act[0],act[1],magic.charging,magic.guardian,magic.awake>0.,_dive_clearance())
@@ -1345,14 +1387,16 @@ func _update(delta):
 		for i in 5:fx.mote(dash_from.lerp(dash_to,randf()),Vector3.UP*randf_range(.25,1.3),.47,.46)
 	var here=magic.blast.at if magic.blast.busy() else magic.host.position if magic.host else body.position # the street stays awake until the scene is over
 	var t_crowd=Time.get_ticks_usec()
+	if life>0.:wanted.sense(dt,here)
 	street_dt+=dt
 	if once:pop.tick(street_dt,here,combat)
-	wanted.step(dt,here)
+	if life>0.:wanted.step(dt,here)
 	var t_city=Time.get_ticks_usec()
 	if once:
 		city.tick(street_dt,here)
 		street_dt=0.
 	var t_draw=Time.get_ticks_usec()
+	if life==0.:pitch=lerpf(pitch,-.65,1.-exp(-dt*5.))
 	camera_tick(real_dt)
 	sea.tick(dt)
 	shock.tick(dt,magic.rush.heat,body.velocity)

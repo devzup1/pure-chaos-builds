@@ -13,6 +13,7 @@ const GROUND := 4.5
 const ROAD_Y := -0.15
 const SEA := -2.4
 const BED := -24.0
+const HIDDEN_BY_WATER := SEA-7. # water.gdshader stops showing submerged objects at this depth
 const SEAWAY := Rect2(-600,-600,1920,1200) # how far out Wanda can go
 const HOME := Rect2(-312,-312,624,624)
 const ISLE := Rect2(708,-192,324,384)    # the second city, on the same 60 m street grid
@@ -70,12 +71,15 @@ class Shell:
 	# Keep just the existing draw batches during collapse. This preserves
 	# holes without holding onto any live interior, furniture or collisions.
 	var fragments : Array[Node3D] = []
+	var screened := false
 	func move_wall(by:Transform3D) -> void:
 		if fragments.is_empty():
 			piece.shift(by)
 		else:
 			for section in fragments:
+				if screened:section.visible=true
 				section.transform=by
+		screened=false
 	func clear_fragments() -> void:
 		for section in fragments:
 			section.visible=false
@@ -133,6 +137,7 @@ class Chip:
 	var drawn_still := false
 
 signal dust(pos:Vector3,radius:float,amount:int)
+signal splash(pos:Vector3,size:float)
 signal smoke(pos:Vector3,vel:Vector3,size:float,life:float,tint:Color,alpha:float) # the cloud a falling building stands in
 var stage:=Vector3.INF # a scene plays here: buildings come down away from it
 signal havoc(points:float,pos:Vector3) # something was just wrecked
@@ -287,6 +292,22 @@ static func on_deck(x:float,z:float) -> bool:
 
 func open_water(p:Vector3) -> bool:
 	return (absf(p.x)>312. or absf(p.z)>312.) and inland(p.x,p.z)<0. and not (on_deck(p.x,p.z) and p.y>deck_y(p.x)-1.5)
+
+## Use the swept path to place the spray at the waterline, even for a fast throw.
+func enter_water(from:Vector3,to:Vector3,size:float) -> bool:
+	if to.y>SEA or not open_water(to):return false
+	if from.y>=SEA:
+		var at:=to
+		if from.y>to.y:at=from.lerp(to,(from.y-SEA)/(from.y-to.y))
+		splash.emit(at,size)
+	return true
+
+## Drag takes the sideways speed out of the impact. Below the surface, motion
+## is always downwards, even if the object was spinning or sliding on entry.
+static func sinking_velocity(velocity:Vector3,dt:float) -> Vector3:
+	velocity=velocity.limit_length(12.)
+	velocity.y=clampf(velocity.y,-10.,-3.)
+	return velocity.lerp(Vector3.DOWN*6.,1.-exp(-dt*7.))
 
 ## The street, or below the bridge the sea bed.
 func ground_y(p:Vector3) -> float:
@@ -1941,7 +1962,26 @@ func tick(dt:float,player:Vector3) -> void:
 			queue_sound("debris",chunk.p,clampf(.13+chunk.impact_speed*.013,.21,.5),.85 if chunk.s.y>.3 else 1.12)
 	_flush_sounds()
 
+## A wall already on its way down when the scene starts can lean across
+## the shot. Mask just the intersecting pieces for this picture. The next
+## fall update restores their live transforms, without altering the fall.
+func _screen_falls(eye:Vector3) -> void:
+	var hidden:=Transform3D(Basis.from_scale(Vector3.ZERO),Vector3.ZERO)
+	for building in _falling:
+		var by:=fall_transform(building,building.sink)
+		if not kit.covers_subject(eye,by*building.bounds):continue
+		for shell in building.shells:
+			if not kit.covers_subject(eye,by*shell.box):continue
+			shell.screened=true
+			if shell.fragments.is_empty():
+				if not shell.piece.gone:shell.piece.shift(hidden)
+			else:
+				for section in shell.fragments:section.visible=false
+		for piece in building.pieces:
+			if not piece.gone and kit.covers_subject(eye,by*piece.bounds):piece.shift(hidden)
+
 func draw_debris() -> void:
+	if kit._framed and not _falling.is_empty():_screen_falls(kit._last.origin)
 	# Do not resubmit the hundreds of motionless fragments between explosions.
 	# Undo/rewind and recycled slots still need their transform and tint refreshed.
 	if _last_shards.size()!=_scattered.size():_last_shards.resize(_scattered.size())

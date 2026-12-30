@@ -16,6 +16,14 @@ var _rings:=[]        # place, direction, age
 
 func setup(game):g=game
 
+func reset():
+	on=false
+	heat=0.
+	_rest=0.
+	_crack=0.
+	_path.clear()
+	_rings.clear()
+
 ## Called before she is moved. Returns her velocity, with the kick on the first step.
 func steer(direction:Vector3,boost:bool,v:Vector3)->Vector3:
 	var go:bool=boost and g.flying and g.magic.awake>0. and !g.magic.host and !g.sea.under and direction.length()>.5
@@ -69,6 +77,11 @@ func _blow(at:Vector3,reach:float):
 
 func tick(dt:float):
 	_rest=maxf(0.,_rest-dt)
+	# Landing can end flight after steer() has run, so check again before
+	# applying damage or drawing the shell. Releasing boost in flight still fades.
+	if !g.flying or g.magic.host or g.sea.under or g.magic.awake<=0.:
+		on=false
+		heat=0.
 	heat=move_toward(heat,1. if on else 0.,dt*(7. if on else 2.4))
 	var v:Vector3=g.body.velocity
 	var at:Vector3=g.magic.mana()

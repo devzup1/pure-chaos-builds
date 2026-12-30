@@ -400,7 +400,8 @@ func tick(g,dt:float,pace:=1.):
 	rain_filter.cutoff_hz=lerpf(19500.,850.,maxf(sunk,sqrt(indoor)))
 	_bed("rain",falling*1.25*smoothstep(0.,.6,g.sky_works.rain),1.,dt,1.5)
 	_bed("pour",falling*1.2*smoothstep(.62,1.,g.sky_works.rain),1.,dt,1.5)
-	_bed("coil",active*(.18+.49*power) if m.charging else 0.,.65+.82*power,dt,12.)
+	var windup_gain:float=m.SHOT_WINDUP_GAIN if m.cast==1 else 1.
+	_bed("coil",active*(.18+.49*power)*windup_gain if m.charging else 0.,.65+.82*power,dt,12.)
 	_bed("aura",active*maxf(shield,.17 if m.field>0. else 0.),.8 if m.guardian else 1.13,dt)
 	_bed("gravity",active*gravity,.82 if m.host else 1.,dt,4.)
 	# The two music beds are mutually exclusive. Narration and screams

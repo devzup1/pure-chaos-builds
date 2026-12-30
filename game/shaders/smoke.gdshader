@@ -3,6 +3,8 @@
 shader_type spatial;
 render_mode unshaded, fog_disabled, cull_disabled, depth_draw_never, shadows_disabled;
 uniform float now = 0.0;
+uniform vec4 shot = vec4(0.,0.,0.,-1.);
+uniform vec3 shot_centre;
 uniform vec3 daylight = vec3(1.0);
 uniform sampler2D depth : hint_depth_texture, filter_nearest;
 varying flat vec4 prm; // seed, opacity, heat
@@ -11,6 +13,11 @@ varying float above; // 1 at the top of the puff as it is seen, -1 at the bottom
 #include "res://shaders/fx_noise.gdshaderinc"
 float n(vec2 p) {
 	return flow_noise(vec3(p, 0.0));
+}
+bool covers_shot(vec3 lens, vec3 at, vec3 target, float radius) {
+	vec3 ray = target - lens;
+	float t = clamp(dot(at-lens,ray)/max(.01,dot(ray,ray)),0.,1.);
+	return distance(at,lens+ray*t) < radius;
 }
 void vertex() {
 	const float K = 1.7;
@@ -27,6 +34,11 @@ void vertex() {
 		// Depth fade below .4 already contributes no visible light.
 		float depth_m = -mid.z;
 		float diameter = min(born.z * (1.0 + k * 1.3), max(0.,depth_m) * .9);
+		if (shot.w >= 0. && born.x < shot.w) {
+			float radius = diameter * .5 + .3;
+			vec3 lens = INV_VIEW_MATRIX[3].xyz;
+			if (covers_shot(lens,at,shot.xyz,radius) || covers_shot(lens,at,shot_centre,radius)) prm.y = 0.;
+		}
 		if (depth_m <= .4 || prm.y < .012) {
 			VERTEX = vec3(0.,0.,1e6);
 		} else {
