@@ -185,13 +185,19 @@ namespace PureChaos
                 return Convert.ToBase64String(hash.ComputeHash(a)) == Convert.ToBase64String(hash.ComputeHash(b));
         }
 
-        public void Prepare(GitHubFeed feed, ReleaseInfo release, CancellationToken cancel, Action<string> progress)
+        public void Prepare(GitHubFeed feed, ReleaseInfo release, CancellationToken cancel, Action<string, int> progress)
         {
             Prepare(feed.Download, release, cancel, progress);
         }
 
         internal void Prepare(Action<ReleaseInfo, string, CancellationToken, Action<int>> download,
                               ReleaseInfo release, CancellationToken cancel, Action<string> progress)
+        {
+            Prepare(download, release, cancel, (message, percent) => progress(message));
+        }
+
+        private void Prepare(Action<ReleaseInfo, string, CancellationToken, Action<int>> download,
+                             ReleaseInfo release, CancellationToken cancel, Action<string, int> progress)
         {
             Recover();
             if (Directory.Exists(work)) throw new IOException("The staging directory already exists.");
@@ -200,8 +206,9 @@ namespace PureChaos
             try
             {
                 var zip = Path.Combine(work, "release.zip");
-                download(release, zip, cancel, percent => progress("Downloading v" + release.Version + "  ·  " + percent + "%"));
-                progress("Verifying v" + release.Version + "…");
+                download(release, zip, cancel, percent =>
+                    progress("Downloading v" + release.Version + "  ·  " + percent + "%", percent));
+                progress("Verifying v" + release.Version + "…", 100);
                 Package.Unpack(zip, payload, release.Version, cancel);
                 File.Delete(zip);
                 Plan(release.Version, cancel);

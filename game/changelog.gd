@@ -1,6 +1,10 @@
 extends RefCounted
 ## Release highlights, newest first. The full notes ship with the Windows build.
 const NOTES={
+	"2.11.13": [
+		"PlayPureChaos shows a progress bar and percentage while an update downloads.",
+		"The bar stays full while the launcher verifies the download. You can cancel to play offline."
+	],
 	"2.11.12": [
 		"PlayPureChaos can now check GitHub Releases for updates when it opens.",
 		"Choose Updates in the standalone launcher to set your repository. You can cancel a download and play offline."

@@ -288,7 +288,8 @@ namespace PureChaos
             page.Dispose();
             page = null;
             preferences = null;
-            foreach (Control button in Controls) button.Visible = button != cancel;
+            foreach (Control control in Controls)
+                control.Visible = control != cancel && control != downloadTrack;
             AcceptButton = play;
             CancelButton = exit;
             ActiveControl = play;

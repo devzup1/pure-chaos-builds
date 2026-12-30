@@ -12,6 +12,8 @@ namespace PureChaos
         private Button updates;
         private Button cancel;
         private Label updateStatus;
+        private Control downloadTrack;
+        private Control downloadFill;
         private CancellationTokenSource pending;
         private bool firstCheck = true;
         private bool managedByItch;
@@ -27,10 +29,19 @@ namespace PureChaos
             {
                 if (pending == null) return;
                 pending.Cancel();
+                downloadTrack.Visible = false;
                 updateStatus.Text = "Cancelling…";
             };
+            downloadTrack = new Control {
+                Bounds = new Rectangle(Pixels(604), Pixels(496), Pixels(320), Pixels(5)),
+                BackColor = Color.FromArgb(89, 60, 64), Visible = false,
+                AccessibleRole = AccessibleRole.ProgressBar, AccessibleName = "Download progress"
+            };
+            downloadFill = new Control { BackColor = Gold, Width = 0, Dock = DockStyle.Left };
+            downloadTrack.Controls.Add(downloadFill);
+            Controls.Add(downloadTrack);
             updateStatus = new Label {
-                Bounds = new Rectangle(Pixels(525), Pixels(496), Pixels(478), Pixels(29)),
+                Bounds = new Rectangle(Pixels(525), Pixels(502), Pixels(478), Pixels(23)),
                 BackColor = Color.Transparent, ForeColor = Gold,
                 Font = new Font("Segoe UI", 14 * scale, FontStyle.Regular, GraphicsUnit.Pixel),
                 TextAlign = ContentAlignment.MiddleCenter, AutoEllipsis = true,
@@ -69,6 +80,7 @@ namespace PureChaos
                     control.Enabled = !active;
             updates.Visible = !active;
             cancel.Visible = active;
+            downloadTrack.Visible = false;
             AcceptButton = active ? null : play;
             if (!active)
             {
@@ -99,10 +111,14 @@ namespace PureChaos
             updateStatus.Text = "Checking for updates…";
             var ui = TaskScheduler.FromCurrentSynchronizationContext();
             var sync = SynchronizationContext.Current;
-            Action<string> progress = message => sync.Post(delegate
+            Action<string, int> progress = (message, percent) => sync.Post(delegate
             {
                 if (!IsDisposed && pending == source && !source.IsCancellationRequested)
+                {
+                    downloadFill.Width = downloadTrack.ClientSize.Width * percent / 100;
+                    downloadTrack.Visible = true;
                     updateStatus.Text = message;
+                }
             }, null);
             Task.Factory.StartNew(delegate
             {
