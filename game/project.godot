@@ -1,0 +1,76 @@
+config_version=5
+
+[application]
+config/name="Pure Chaos"
+config/version="2.11.12"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.7", "Forward Plus")
+config/icon="res://PureChaos.png"
+config/windows_native_icon="res://PureChaos.ico"
+boot_splash/bg_color=Color(0.019, 0.026, 0.05, 1)
+boot_splash/show_image=false
+config/use_custom_user_dir=true
+config/custom_user_dir_name="PureChaos"
+
+[display]
+window/size/viewport_width=1920
+window/size/viewport_height=1080
+window/size/mode=0
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/vsync/vsync_mode=1
+
+[rendering]
+renderer/rendering_method="forward_plus"
+anti_aliasing/quality/screen_space_aa=1
+lights_and_shadows/directional_shadow/size=2048
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=1
+textures/default_filters/anisotropic_filtering_level=2
+environment/defaults/default_clear_color=Color(0.15, 0.09, 0.17, 1)
+
+[shader_globals]
+
+wet={
+"type": "float",
+"value": 0.0
+}
+rain={
+"type": "float",
+"value": 0.0
+}
+roofs={
+"type": "sampler2D",
+"value": ""
+}
+roofs_area={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+slip={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+slip_at={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+
+[physics]
+common/physics_ticks_per_second=60
+common/max_physics_steps_per_frame=3
+
+[debug]
+gdscript/warnings/inference_on_variant=0
+
+[animation]
+; The skins were imported by 4.5, which leaves this link out of the file. Without it bodies lie unposed.
+compatibility/default_parent_skeleton_in_mesh_instance_3d=true
+
+[latency_upscaling]
+reflex/mode=0
+dlss/enabled=true
+fg/enabled=false
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/latency_upscaling/plugin.cfg")

@@ -1,0 +1,242 @@
+extends Node3D
+## Where Wanda meets the bay: flying fast along the surface she draws one line of spray right under her, she can
+## dive in, and the lens goes under with her. The surface itself is drawn by water.gdshader.
+const SKIM:=3.6        # metres up at which her flight still tears the water
+const PATCH:=28.       # half the side of the finely divided piece of surface that can bend
+const TRAIL:=14
+var g
+var skim:=0.           # 0 high up or slow, 1 fast along the surface
+var under:=false       # her body is in the water
+var lens_under:=false
+var drip:=0.           # water still running off the lens
+var _look:ShaderMaterial
+var _patch:=MeshInstance3D.new()
+var _glass:=ColorRect.new()
+var _screen:=ShaderMaterial.new()
+var _spray:=GPUParticles3D.new()
+var _splash:=GPUParticles3D.new()
+var _geyser:=GPUParticles3D.new() # a column of water thrown up by something heavy
+var _boil:=GPUParticles3D.new()
+var _drops:=ShaderMaterial.new()
+var _heading:=Vector2(0,-1)
+var _wake:=PackedVector4Array() # x, z, age, strength
+var _wake_due:=0.
+var _ring:=Vector4(0,0,9,0)     # the last splash: x, z, age, size
+
+func setup(game):
+	g=game
+	var bay:MeshInstance3D=g.city.get_node("Bay")
+	_look=bay.material_override
+	_look.render_priority=-2 # below panes, smoke and magic, whichever of them is nearer
+	# The bay and its moving patch share the same world-space shoreline.
+	var islands:=PackedVector4Array()
+	for rect:Rect2 in [g.city.HOME,g.city.ISLE]:
+		var center:=rect.get_center()
+		islands.append(Vector4(center.x,center.y,rect.size.x*.5,rect.size.y*.5))
+	_look.set_shader_parameter("islands",islands)
+	_look.set_shader_parameter("towers",Vector2(g.city.Shore.TOWERS[0],g.city.Shore.TOWERS[1]))
+	var sheet:=PlaneMesh.new()
+	sheet.size=Vector2.ONE*PATCH*2.
+	sheet.subdivide_width=110
+	sheet.subdivide_depth=110
+	_patch.mesh=sheet
+	_patch.material_override=_look
+	_patch.set_instance_shader_parameter("bends",1.)
+	_patch.layers=bay.layers
+	_patch.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_patch.extra_cull_margin=6.
+	_patch.hide()
+	add_child(_patch)
+	_wake.resize(TRAIL)
+	for i in TRAIL:_wake[i]=Vector4(0,0,99,0)
+	_drops.shader=preload("res://shaders/spray.gdshader")
+	_drops.render_priority=1 # the bay is see-through as well: without this it paints over the foot of a splash
+	_emitter(_spray,2200,1.5,Vector2(.45,1.25),.65)
+	var way:ParticleProcessMaterial=_spray.process_material
+	way.emission_shape=ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	way.direction=Vector3(0.,1.,.3)
+	way.spread=21.
+	way.gravity=Vector3(0,-6.5,0)
+	_emitter(_splash,420,1.1,Vector2(.15,.6),.6)
+	var up:ParticleProcessMaterial=_splash.process_material
+	up.emission_shape=ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	up.emission_sphere_radius=.7
+	up.direction=Vector3.UP
+	up.spread=38.
+	up.initial_velocity_min=3.
+	up.gravity=Vector3(0,-15.,0)
+	_splash.one_shot=true
+	_splash.explosiveness=.93
+	_splash.emitting=false
+	_emitter(_geyser,1900,3.1,Vector2(.7,2.6),.85)
+	_geyser.visibility_aabb=AABB(Vector3(-60,-10,-60),Vector3(120,90,120))
+	var jet:ParticleProcessMaterial=_geyser.process_material
+	jet.emission_shape=ParticleProcessMaterial.EMISSION_SHAPE_RING
+	jet.emission_ring_axis=Vector3.UP
+	jet.emission_ring_height=.4
+	jet.emission_ring_inner_radius=0.
+	jet.direction=Vector3.UP
+	jet.gravity=Vector3(0,-19.,0)
+	_geyser.one_shot=true
+	_geyser.explosiveness=.8
+	_emitter(_boil,260,.8,Vector2(.4,1.2),.6)
+	var foam:ParticleProcessMaterial=_boil.process_material
+	foam.emission_shape=ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	foam.emission_sphere_radius=2.6
+	foam.direction=Vector3.UP
+	foam.spread=30.
+	foam.initial_velocity_min=2.
+	foam.initial_velocity_max=6.
+	foam.gravity=Vector3(0,-14.,0)
+	var layer:=CanvasLayer.new()
+	layer.layer=0 # over the picture, under the interface
+	add_child(layer)
+	_screen.shader=preload("res://shaders/dive.gdshader")
+	_glass.material=_screen
+	_glass.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_glass.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	_glass.hide()
+	layer.add_child(_glass)
+
+func _emitter(node:GPUParticles3D,count:int,life:float,size:Vector2,alpha:float):
+	node.amount=count
+	node.lifetime=life
+	node.local_coords=false
+	node.emitting=false
+	node.fixed_fps=60
+	node.visibility_aabb=AABB(Vector3(-130,-8,-130),Vector3(260,40,260))
+	node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.layers=1<<19
+	var way:=ParticleProcessMaterial.new()
+	way.scale_min=size.x
+	way.scale_max=size.y
+	var grow:=Curve.new()
+	grow.max_value=2.
+	grow.add_point(Vector2(0.,.5))
+	grow.add_point(Vector2(1.,1.7))
+	way.scale_curve=CurveTexture.new()
+	way.scale_curve.curve=grow
+	var fade:=Gradient.new()
+	fade.set_color(0,Color(1,1,1,alpha))
+	fade.set_color(1,Color(1,1,1,0.))
+	way.color_ramp=GradientTexture1D.new()
+	way.color_ramp.gradient=fade
+	node.process_material=way
+	node.draw_pass_1=QuadMesh.new()
+	node.draw_pass_1.material=_drops
+	add_child(node)
+
+func _burst(at:Vector3,size:float):
+	_ring=Vector4(at.x,at.z,0.,size)
+	_splash.global_position=Vector3(at.x,g.city.SEA+.1,at.z)
+	_splash.amount_ratio=clampf(size,.25,1.)
+	_splash.process_material.initial_velocity_max=5.+8.*size
+	_splash.restart()
+	g.sound.cue("splash",at,clampf(.45+.6*size,0.,1.15),1.12-.3*size)
+	g.fx.kick=maxf(g.fx.kick,.1*size)
+
+## Something the size of Hulk going in (1.5) or coming out again (3).
+func plunge(at:Vector3,size:float):
+	_burst(at,size)
+	_boil.emitting=false
+	var top:=Vector3(at.x,g.city.SEA+.1,at.z)
+	var jet:ParticleProcessMaterial=_geyser.process_material
+	jet.emission_ring_radius=1.+.9*size
+	jet.spread=30.-5.*size
+	jet.scale_min=.45*size
+	jet.scale_max=1.9*size
+	jet.initial_velocity_min=3.+size
+	jet.initial_velocity_max=11.+9.*size
+	_geyser.amount_ratio=clampf(size*.45,.4,1.)*[.35,.6,.85,1.][g.quality]
+	_geyser.global_position=top
+	_geyser.restart()
+	g.sound.cue("splash",top,1.4,.6)
+	g.sound.cue("blast",top,.35+.2*size,.62)
+	g.sound.cue("rumble",top,.9,.7)
+	g.fx.kick=maxf(g.fx.kick,.1*size)
+	# close by, the water comes down on the lens
+	if g.camera.global_position.distance_to(top)<13.*size:drip=1.
+
+func boil(at:Vector3,much:float):
+	_boil.global_position=at
+	_boil.amount_ratio=clampf(much,.1,1.)
+	_boil.emitting=true
+
+func tick(dt:float):
+	var sea:float=g.city.SEA
+	var at:Vector3=g.body.position
+	var v:Vector3=g.body.velocity
+	var flat_:=Vector2(v.x,v.z)
+	var h:=at.y-sea
+	var open:bool=!g.magic.host and g.city.open_water(at)
+	var want:=0.
+	if open and g.flying and h>-.9:want=(1.-smoothstep(SKIM*.55,SKIM,h))*smoothstep(9.,30.,flat_.length())
+	skim=lerpf(skim,want,1.-exp(-dt*9.))
+	if skim<.004:skim=0.
+	if flat_.length()>2.:_heading=_heading.lerp(flat_.normalized(),1.-exp(-dt*9.)).normalized()
+	var now:bool=open and h<-.9
+	if now!=under:
+		under=now
+		_burst(at,clampf(.3+v.length()/45.,.35,1.15))
+	if under and !g.flying and !g.body.is_on_floor():
+		# The water catches her: no sinking like a stone.
+		g.flying=true
+		g.flight_time=.5
+		g.body.velocity*=.35
+	# the wake
+	_wake_due-=dt
+	for i in TRAIL:_wake[i].z+=dt
+	if _wake_due<=0. and (skim>.05 or _wake[0].w>0.):
+		_wake_due=.16
+		for i in range(TRAIL-1,0,-1):_wake[i]=_wake[i-1]
+		_wake[0]=Vector4(at.x,at.z,0.,skim)
+	_ring.z+=dt
+	var bent:=_ring.z<3.
+	_patch.visible=bent
+	_look.set_shader_parameter("patch",PATCH if bent else 0.)
+	if bent:
+		_patch.global_position=Vector3(_ring.x,sea,_ring.y)
+		_look.set_shader_parameter("spot",Vector2(_ring.x,_ring.y))
+		_look.set_shader_parameter("ring",_ring)
+	var wakes:=_wake[TRAIL-1].z<4.
+	_look.set_shader_parameter("wakes",wakes)
+	if wakes:_look.set_shader_parameter("wake",_wake)
+	var white:Color=Color(.2,.24,.32).lerp(Color(.95,.98,1.),g.lighting.day)*(1.-.4*g.lighting.gloom)
+	_drops.set_shader_parameter("white",Vector3(white.r,white.g,white.b))
+	var e:=_spray
+	e.emitting=skim>.03
+	if e.emitting:
+		e.amount_ratio=clampf(skim,.05,1.)*[.3,.5,.75,1.][g.quality]
+		e.global_basis=Basis(Vector3.UP,atan2(-_heading.x,-_heading.y))
+		e.global_position=Vector3(at.x,sea+.1,at.z)
+		# spread over the way she covers in one step, so the line has no gaps
+		e.process_material.emission_box_extents=Vector3(.3,.05,flat_.length()/120.+.1)
+		e.process_material.initial_velocity_min=2.+2.*skim
+		e.process_material.initial_velocity_max=3.+5.*skim
+	_lens(dt,sea)
+
+## Again for a picture between two updates.
+func look():_lens(0.,g.city.SEA)
+
+func _lens(dt:float,sea:float):
+	var cam:Camera3D=g.camera
+	var eye:=cam.global_position
+	var deep:=sea-eye.y
+	var wet:bool=g.city.open_water(eye)
+	var was:=lens_under
+	lens_under=wet and deep>0.
+	if was and !lens_under:drip=1.
+	drip=maxf(0.,drip-dt*.55)
+	g.lighting.deep=1. if lens_under else 0.
+	_glass.visible=wet and deep>-.6 or drip>0.
+	if !_glass.visible:return
+	# the waterline runs across an imagined pane of glass half a metre wide in front of the lens
+	var b:=cam.global_basis
+	var tall:=.45*tan(deg_to_rad(cam.fov)*.5)
+	var size:=cam.get_viewport().get_visible_rect().size
+	_screen.set_shader_parameter("pane",Vector4(eye.y-sea-b.z.y*.45,b.x.y*tall*size.x/size.y,b.y.y*tall,1. if wet else 0.))
+	_screen.set_shader_parameter("depth",maxf(0.,deep))
+	_screen.set_shader_parameter("day",g.lighting.day*(1.-.55*g.lighting.gloom))
+	_screen.set_shader_parameter("up",clampf(-b.z.y,-1.,1.))
+	_screen.set_shader_parameter("aspect",size.x/size.y)
+	_screen.set_shader_parameter("drip",0. if lens_under else drip)

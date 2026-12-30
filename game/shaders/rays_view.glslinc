@@ -1,0 +1,35 @@
+// Shared by rays.glsl and rays_trace.glsl: what rays.gd tells every pass about the view.
+layout(set = 0, binding = 0, std140) uniform View {
+	mat4 clip_to_world;
+	mat4 world_to_clip;
+	mat4 old_world_to_clip;
+	mat4 world_to_view;
+	vec4 lens;      // view x = (ndc.x + z) * x * depth, view y likewise with w and y
+	vec4 eye;       // xyz, frame number
+	vec4 sun_dir;   // towards the sun, w = size of its disc
+	vec4 sun_light; // rgb, w = number of lamps
+	vec4 screen;    // width, height, 1/width, 1/height
+	vec4 air;       // sky light energy, dusk, fade begin, fade end
+	vec4 lamp[24];  // position + range, colour
+	vec4 surface[22];
+};
+const float PI = 3.14159265;
+
+vec2 fold(vec3 n) { // unit vector to a square
+	n /= abs(n.x) + abs(n.y) + abs(n.z);
+	return n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+}
+vec3 unfold(vec2 e) {
+	vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+	float t = max(-n.z, 0.0);
+	n.xy += vec2(n.x >= 0.0 ? -t : t, n.y >= 0.0 ? -t : t);
+	return normalize(n);
+}
+vec3 view_point(vec2 uv, float z) {
+	vec2 ndc = uv * 2.0 - 1.0;
+	return vec3((ndc.x + lens.z) * lens.x, (ndc.y + lens.w) * lens.y, -1.0) * z;
+}
+// Not a number, or endless. By its bits, since the compiler may drop isnan().
+bool broken(vec4 v) { return any(equal(floatBitsToUint(v) & uvec4(0x7f800000u), uvec4(0x7f800000u))); }
+float luma(vec3 c) { return dot(c, vec3(.2126, .7152, .0722)); }
+vec2 globe(vec3 d) { return vec2(fract(atan(-d.x, -d.z) / (2.0 * PI)), acos(clamp(d.y, -1.0, 1.0)) / PI); }

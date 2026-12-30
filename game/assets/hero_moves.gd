@@ -1,0 +1,29 @@
+# Baked hero motion: clip -> [first row, frames, hip heights per second, frame with the left foot forward]. Columns are PARTS, then the hip offset.
+const RATE=30.
+const PARTS=["pelvis", "spine", "chest", "neck", "head", "clavl", "upperl", "lowerl", "handl", "clavr", "upperr", "lowerr", "handr", "thighl", "calfl", "footl", "toel", "thighr", "calfr", "footr", "toer"]
+const CLIPS={
+	idle=[0, 180, 0.0, 7],
+	idle2=[180, 180, 0.0, 4],
+	idle3=[360, 180, 0.0, 91],
+	walk=[540, 36, 1.25, 9],
+	walk2=[576, 30, 1.862, 7],
+	jog=[606, 25, 3.419, 6],
+	run=[631, 21, 5.826, 4],
+	stop=[652, 50, 0.0, 7],
+	cool=[702, 40, 0.953, 9],
+	jog2=[742, 28, 6.443, 0],
+	sprint=[770, 20, 8.576, 17],
+	jump=[790, 40, 0.0, 1],
+	fall=[830, 75, 0.0, 71],
+	land=[905, 38, 0.0, 9],
+	spell=[943, 63, 0.0, 60],
+	shoot=[1006, 15, 0.0, 9],
+	roll=[1021, 44, 0.0, 0],
+	hit=[1065, 10, 0.0, 3],
+	njump=[1075, 29, 0.0, 0],
+	nfall=[1104, 60, 0.0, 38],
+	nland=[1164, 38, 0.0, 7],
+	throw=[1202, 40, 0.0, 11],
+	knock=[1242, 25, 0.0, 0],
+	fold=[1267, 75, 0.0, 57],
+}
