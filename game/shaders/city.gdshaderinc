@@ -18,6 +18,18 @@ float noise(vec2 p) {
 }
 // antialiased band: 1 inside |d| < w
 float band(float d, float w, float px) { return clamp((w - abs(d)) / max(px, 1e-4) + .5, 0.0, 1.0); }
+// The first city after Doom's bomb: soot, ash drifts and broken masonry on every street, square and lawn.
+global uniform float ashes;
+void ruin(vec3 p, inout vec3 bent, inout vec3 col, inout float rough) {
+	if (ashes <= 0.0 || max(abs(p.x), abs(p.z)) > 316.0) return;
+	float heap = noise(p.xz * .13) * .6 + noise(p.xz * .61 + 3.0) * .4, grit = noise(p.xz * 2.1), fine = noise(p.xz * 7.3);
+	float cover = ashes * smoothstep(.18, .46, heap + .22 * grit);
+	vec3 soot = mix(vec3(.016, .016, .015), vec3(.095, .088, .078), smoothstep(.3, .75, heap * .5 + grit * .3 + fine * .3));
+	soot = mix(soot, vec3(.17, .16, .145) * (.6 + .5 * fine), smoothstep(.66, .7, grit) * step(.45, fine)); // chips of stone
+	col = mix(col * mix(1.0, .2, ashes), soot, cover);
+	rough = mix(rough, .95, ashes);
+	bent = normalize(bent + vec3(grit - noise(p.xz * 2.1 + vec2(.25, 0.0)), 0.0, grit - noise(p.xz * 2.1 + vec2(0.0, .25))) * 1.6 * cover);
+}
 // Weather. Upward faces under the open sky darken and shine once it rains.
 global uniform float wet;
 global uniform sampler2D roofs : filter_nearest, repeat_disable; // height of the highest roof, a metre to the pixel
@@ -79,4 +91,19 @@ vec3 ceiling_look(vec2 p, float px, out vec3 glow) {
 	float lamp = step(.5, mod(id.x, 3.0) == 1.0 && mod(id.y, 3.0) == 1.0 ? 1.0 : 0.0) * band(q.x - .5, .46, px) * band(q.y - .5, .46, px);
 	glow = vec3(1.0, .93, .82) * lamp * 1.9;
 	return vec3(.62, .61, .58) * (1.0 - .35 * line * clamp(1.0 - px * 3.0, 0.0, 1.0));
+}
+// Rounded edges for the shared cube (city.gd, _rounded_cube): 2.5 % of the box's length, less on thin things. The mesh says
+// in CUSTOM0 which edges a corner touches, and its normals run round the edge between two faces.
+vec3 round_edge(vec3 v, vec3 corner, mat4 m, float most) {
+	vec3 size = vec3(length(m[0].xyz), length(m[1].xyz), length(m[2].xyz));
+	float w = min(min(.025 * max(size.x, max(size.y, size.z)), .2 * min(size.x, min(size.y, size.z))), most);
+	vec3 k = corner * w / max(size, vec3(1e-4));
+	return v - m[0].xyz * k.x - m[1].xyz * k.y - m[2].xyz * k.z;
+}
+// 1 in the middle of a rounded edge, 0 on the flat. raw: the normal before it is brought to length one.
+float on_edge(vec3 raw) { return 1.0 - smoothstep(.8, .985, length(raw)); }
+// Edges are worn a little smoother and paler, so they catch the light.
+void wear_edge(float edge, inout vec3 col, inout float rough) {
+	col = mix(col, col * 1.45 + .025, edge * .7);
+	rough = mix(rough, min(rough, .42), edge);
 }

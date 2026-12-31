@@ -121,6 +121,13 @@ func draw(ui,g,mid:Vector2):
 				var p=place(a.position,hero,g.yaw)
 				if p.length()<R*1.6:ui.kite(mid+p.limit_length(R-6.),6.,ui.RED,true)
 		if g.wanted.boss.on:ui.kite(mid+place(g.wanted.boss.unit.position,hero,g.yaw).limit_length(R-8.),12.,Color("8dff62"),true)
+		if g.wanted.doom and g.wanted.doom.escaping():
+			var destination:=mid+place(g.wanted.doom.refuge,hero,g.yaw).limit_length(R-12.)
+			ui.kite(destination,10.,Color("69fff4"),true)
+		if g.wanted.doom and g.wanted.doom.locked:
+			var pin:=mid+place(g.wanted.doom.tower_base,hero,g.yaw).limit_length(R-12.)
+			ui.draw_circle(pin,10.,Color("210b14"))
+			ui.kite(pin,8.,Color("ff3757"),true)
 	ui.arc(mid,R+1.,Color(ui.A,.75),2.4)
 	var north=mid+Vector2(0,-1).rotated(g.yaw)*(R+1.)
 	ui.draw_circle(north,12.,ui.DK,true,-1.,true)

@@ -15,7 +15,7 @@ void vertex() {
 	// the same outline the pavement shader paints
 	bool lawn = texelFetch(plots, ivec2(floor(at / 60.0)) + 5, 0).r > .5 && max(o.x, o.y) < 19.05 && min(o.x, o.y) > 3.25 && length(l) > 8.75;
 	float grow = 1.0 - smoothstep(range * .55, range, distance(at, CAMERA_POSITION_WORLD.xz));
-	if (!lawn || grow < .02) VERTEX = vec3(0.0, -90.0, 0.0);
+	if (!lawn || grow < .02 || ashes * step(max(abs(at.x), abs(at.y)), 316.0) > .5) VERTEX = vec3(0.0, -90.0, 0.0);
 	else {
 		float h = UV.y, tall = mix(.05, .15, noise(at * .45)) * (.7 + .6 * s1) * grow;
 		float a = s0 * 6.28;

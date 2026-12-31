@@ -35,7 +35,7 @@ void vertex() {
 		VERTEX.y = max(.01, VERTEX.y);
 		scorch = clamp(hurt * (front * .7 + .15) + crush * .75 - crease * 1.6, 0.0, 1.0) * smoothstep(.2, .9, hurt);
 	}
-	lamp = part > 3.5 && part < 4.5 ? .25 + dusk * .8 + INSTANCE_CUSTOM.w * 3.2 : (part > 2.5 && part < 3.5 ? .25 + dusk * 4.5 : 0.0);
+	lamp = part > 3.5 && part < 4.5 ? .25 + dusk * 2.6 + max(INSTANCE_CUSTOM.w, -.6) * 4.0 : (part > 2.5 && part < 3.5 ? .25 + dusk * 9.0 : 0.0);
 	lamp *= 1.0 - step(.6, hurt);
 	if (INSTANCE_CUSTOM.z > .5 && part > 2.5 && part < 4.5) lamp *= .4 + 1.6 * step(0.0, sin(clock * 16.0 + sign(VERTEX.x) * 1.57));
 	hex_point=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;

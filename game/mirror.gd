@@ -26,7 +26,7 @@ func build(city:Node3D,lighting:Node3D):
 	add_child(sun)
 	sun.layers=1<<18
 	lighting.sun.layers=1<<17
-	lens.cull_mask=0xFFFFF&~(1<<17)&~(1<<19)
+	lens.cull_mask=0xFFFFF&~(1<<17)&~(1<<19)&~(1<<15) # the last: ground drawn for reflection probes
 	_city=city
 	_roads=city.get_node("Roads").material_override
 	_bay=city.get_node("Bay").material_override

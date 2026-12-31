@@ -116,7 +116,7 @@ class Visibility:
 				continue
 			var to := it.xf.origin+Vector3.UP*3.-eye
 			var d := to.length_squared()
-			if d > TREE_END[quality]*TREE_END[quality]:
+			if not framed and d > TREE_END[quality]*TREE_END[quality]:
 				continue
 			# trees just behind the lens still throw shadows into view
 			if d > 900.0 and to.dot(ahead) < sqrt(d)*cone:
@@ -154,6 +154,7 @@ var _leafy : ShaderMaterial
 var _clock := 0.0
 var _last := Transform3D()
 var _dirty := true
+var _lamp_dirty:=false
 var _seat_dirty := false
 var filming := false     # a cutscene is on: trees that crowd the lens vanish. In play a trace of them stays
 var _framed := false
@@ -324,6 +325,7 @@ func place(what:String,pos:Vector3,yaw:float=0.0,tint:=Color(1,1,1,0),scale_by:=
 	# a hair above the floor: a base lying exactly on it flickers
 	it.xf = Transform3D(Basis(Vector3.UP,yaw+TURN.get(what,0.0)).scaled(Vector3.ONE*scale_by),pos+Vector3.UP*.012)
 	it.home = it.xf
+	if what=="lamp":city.lamp_power(it.home.origin,true)
 	it.tint = tint
 	it.owner = owner
 	it.age = rng.randf()
@@ -342,6 +344,7 @@ func _file(it:Item) -> void:
 
 func drop(items:Array) -> void:
 	for it : Item in items:
+		if it.kind==names.lamp:_lamp(it,false)
 		if it.link:
 			relinquish.emit(it.link)
 		walkspace.forget(it)
@@ -413,6 +416,10 @@ func release(it:Item,vel:=Vector3.DOWN*.35) -> void:
 func _upright(it:Item) -> bool:
 	return it.xf.basis.y.normalized().y > .16
 
+func _lamp(it:Item,on:bool):
+	city.lamp_power(it.home.origin,on)
+	_lamp_dirty=true
+
 func fling(it:Item,vel:Vector3) -> void:
 	if it.sinking:return
 	walkspace.forget(it)
@@ -423,6 +430,7 @@ func fling(it:Item,vel:Vector3) -> void:
 		it.spin = Vector3.UP.cross(way.normalized() if way.length() > .2 else Vector3.RIGHT.rotated(Vector3.UP,it.age*TAU))*1.2
 	it.age = 0.0
 	var mounted := not it.moved
+	if mounted and it.kind==names.lamp:_lamp(it,false)
 	it.moved = true
 	if it.solid >= 0 and it.owner:
 		it.owner.soften(it.solid)
@@ -450,6 +458,7 @@ func fling(it:Item,vel:Vector3) -> void:
 func pry(it:Item) -> void:
 	walkspace.forget(it)
 	var mounted := not it.moved
+	if mounted and it.kind==names.lamp:_lamp(it,false)
 	it.moved = true
 	it.loose = false
 	if it.solid >= 0 and it.owner:
@@ -510,6 +519,7 @@ func mend(it:Item) -> void:
 		watch_rest(it)
 	if it.link:
 		reset_link.emit(it.link,it)
+	if it.kind==names.lamp:_lamp(it,!it.moved)
 	_file(it)
 	_dirty = true
 
@@ -640,6 +650,12 @@ func _beam_mesh() -> ArrayMesh:
 			st.set_normal(v[1])
 			st.set_color(Color(0,0,0,v[2]))
 			st.add_vertex(top+v[0]-Vector3.UP*(3.05 if v[2]==0. else 0.))
+		for v in [[a*.09,b*.09],[a*.075-Vector3.UP*.09,b*.075-Vector3.UP*.09]]: # the glass hangs out of the shade, so it is seen from the side too
+			var low:Vector3=Vector3.UP*(-.09 if v[0].y==0. else -.13)
+			for p in [v[0],v[1],a*(.075 if v[0].y==0. else .0)+low,v[1],b*(.075 if v[0].y==0. else .0)+low,a*(.075 if v[0].y==0. else .0)+low]:
+				st.set_normal(a)
+				st.set_color(Color(1,0,0,1))
+				st.add_vertex(top+p)
 		for v in [Vector3.ZERO,a*.12,b*.12]:
 			st.set_normal(Vector3.DOWN)
 			st.set_color(Color(1,0,0,1))
@@ -705,6 +721,7 @@ func covers_subject(eye:Vector3,box:AABB) -> bool:
 	return _visibility.covers(eye,box)
 
 func begin_draw(cam:Camera3D,spare:bool,parallel:=true) -> int:
+	city.flush_power()
 	var view := cam.global_transform
 	var turned := 1.0-view.basis.z.dot(_last.basis.z)
 	var gone := view.origin.distance_squared_to(_last.origin)
@@ -713,7 +730,8 @@ func begin_draw(cam:Camera3D,spare:bool,parallel:=true) -> int:
 	# Moving objects can cross a close-up in a single frame. Rebuild
 	# the visible list on the return to gameplay even if the eye is still.
 	var framed:bool=filming and city.stage!=Vector3.INF and _visibility.head!=Vector3.INF
-	var cut := gone > 36.0 or turned > .06 or framed or _framed
+	var cut := gone > 36.0 or turned > .06 or framed or _framed or _lamp_dirty
+	_lamp_dirty=false
 	_framed=framed
 	if not cut and not _seat_dirty and (not spare or (_dirty and strained and _clock < .05) or (not _dirty and (_clock < .05 or (turned < .0004 and gone < .04)))):
 		for list in [loose,_held]:
@@ -746,7 +764,7 @@ func _upload(eye:Vector3) -> void:
 	var bright := []
 	for lod in 2:
 		for it : Item in _seen[names.lamp*3+lod]:
-			if not it.moved and lit < _beams.multimesh.instance_count:
+			if not it.moved and not it.gone and lit < _beams.multimesh.instance_count:
 				_beams.multimesh.set_instance_transform(lit,it.xf)
 				lit += 1
 				var d := it.xf.origin.distance_to(eye)

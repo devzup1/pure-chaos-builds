@@ -171,7 +171,6 @@ var _whip:=[Vector2.ZERO,Vector2.ZERO,Vector2.ZERO] # upper arm, forearm, hand: 
 var _whip_v:=[Vector2.ZERO,Vector2.ZERO,Vector2.ZERO]
 var _settled:=false
 var overlook:=false
-var poise:=0.           # settled into a stance after standing still for a moment
 const RISE:=.74         # seconds from lying to standing
 var stunt:=""           # thrown, lying, rising or hanging: a captured move takes the whole body
 var _stunt_t:=0.
@@ -486,6 +485,11 @@ func lie(left:float):
 func hang():
 	stunt="hang"
 
+## Wrapped in someone else's magic, fighting it.
+func bind(on:bool):
+	stunt="bound" if on else ""
+	_stunt_t=0.
+
 ## Out of the tumble and into the air, the last of the turn carried through.
 func right():
 	if stunt!="":asc=1.
@@ -518,6 +522,7 @@ func _stunts(dt:float):
 		"toss":frame=lerpf(1.,7.,_ease("s",clampf(_stunt_t/.3,0.,1.)))+.8*sin(_stunt_t*5.)
 		"lie":frame=8.+15.*_ease("s",clampf(_stunt_t/.6,0.,1.))
 		"hang":frame=8.+1.5*sin(clock_s*9.)
+		"bound":frame=2.6+.9*sin(clock_s*7.)+.5*sin(clock_s*17.)
 		"rise":
 			frame=21.+21.*_ease("s",clampf(_stunt_t/RISE,0.,1.))
 			if _stunt_t>=RISE:
@@ -621,27 +626,23 @@ func animate(delta:float,velocity:Vector3,flying:bool,grounded:bool,aim_pitch:fl
 	_brace=lerpf(_brace,(maxf(casting*(1.-smoothstep(.8,1.,phase)),aimed)) if grounded and not flying else 0.,1.-exp(-dt*(26. if casting else 12.)))
 	var wide:=_brace*still
 	var knelt:=smoothstep(0.,.45,slam)
-	# Standing still, she settles: weight on one hip, hands open, the recorded idle underneath.
-	var calm:=grounded and not flying and flat<.25 and casting==0. and _shot>.7 and not shield
-	poise=move_toward(poise,1. if calm else 0.,dt*(1.3 if calm else 4.5))
-	var ease:=smoothstep(0.,1.,poise)
-	var drift:=sin(clock_s*.62)
+	# The gameplay bank blends the standing idle into the other ground gaits.
 	var bob:=sin(clock_s*2.1)
-	root.position=Vector3(0,.936-.035*wide+lift*(.10+.05*bob)+.05*asc,0)+hips*(lift*.5+wide)+Vector3(.03+.008*drift,-.012,0.)*ease+Vector3(.03*sin(clock_s*.84),0.,.02*sin(clock_s*1.68))*lift*(1.-soar)
+	root.position=Vector3(0,.936-.035*wide+lift*(.10+.05*bob)+.05*asc,0)+hips*(lift*.5+wide)+Vector3(.03*sin(clock_s*.84),0.,.02*sin(clock_s*1.68))*lift*(1.-soar)
 	root.position.y-=.87*(1.-cos(maxf(0.,_squat)))*(1.-lift)
 	root.position+=Vector3(0.,-.53,.1)*knelt+sway*(.55+.25*lift)*(1.-dive)
 	var climb:=atan2(velocity.y,maxf(1.,flat))
 	var glide:=clampf(-1.22+.8*climb,-lerpf(1.05,1.9,fast),-.2)
 	# drifting backwards she leans into it, legs trailing in front
 	var retreat:=lift*clampf(velocity.z*.022,0.,.42)*(1.-dive)
-	root.quaternion=Quaternion.from_euler(Vector3(soar*glide+retreat+.42*brake*lift+.1*asc-.9*knelt,0,lift*(bank*.75-clampf(velocity.x*.022,-.5,.5)+.07*sin(clock_s*.84)*(1.-.5*soar))+.045*ease)*(1.-dive))
+	root.quaternion=Quaternion.from_euler(Vector3(soar*glide+retreat+.42*brake*lift+.1*asc-.9*knelt,0,lift*(bank*.75-clampf(velocity.x*.022,-.5,.5)+.07*sin(clock_s*.84)*(1.-.5*soar)))*(1.-dive))
 	if spin>0.:root.quaternion*=Quaternion(UP,_roll*TAU*_ease("s",1.-spin))
-	chest.quaternion=Quaternion.from_euler(Vector3(.05*lift-.014*bob+.12*soar,.03*sin(clock_s*.9)-.1*ease,-.09*sin(clock_s*.84-.5)*lift*(1.-soar)-.07*ease)*(1.-dive))
-	_pose_legs(dt,maxf(maxf(wide,.42*ease),2.*knelt))
+	chest.quaternion=Quaternion.from_euler(Vector3(.05*lift-.014*bob+.12*soar,.03*sin(clock_s*.9),-.09*sin(clock_s*.84-.5)*lift*(1.-soar))*(1.-dive))
+	_pose_legs(dt,maxf(wide,2.*knelt))
 	WorkerThreadPool.wait_for_task_completion(blend)
 	_carry(dt,clampf((velocity.z-_pace.z)/dt*.005,0.,.3)*run)
-	capture_legs=maxf((1.-lift)*(1.-maxf(maxf(wide,.7*ease),knelt)),motion.stunt_w)
-	capture_arms=maxf((1.-lift)*(1.-maxf(.88*ease,knelt)),motion.stunt_w)
+	capture_legs=maxf((1.-lift)*(1.-maxf(wide,knelt)),motion.stunt_w)
+	capture_arms=maxf((1.-lift)*(1.-knelt),motion.stunt_w)
 	# a dancer's walk: hips and shoulders counter each other, less so at a run
 	var step:=run*(1.-smoothstep(4.,9.,flat))
 	lean*=Quaternion.from_euler(Vector3(0.,0.,.012*sin(TAU*motion.gait)*step))
@@ -661,15 +662,6 @@ func animate(delta:float,velocity:Vector3,flying:bool,grounded:bool,aim_pitch:fl
 	var glance:=wrapf(atan2(-sight.x,-sight.z)-rotation.y,-PI,PI)*aimed
 	var look:=Vector3(clampf(aim_pitch*.75,-.8,.85),.34*bank+clampf(glance,-1.,1.),0).lerp(Vector3(1.04,0.,0.),dive)
 	gaze=gaze.slerp(Quaternion.from_euler(look),1.-exp(-dt*16.))
-	# Let landings, casts, grapples and recovery finish before entering idle.
-	# Both controllers keep their own clock so a transition never restarts a loop.
-	var idle:bool=calm and not charging and not awakened and not shield and cast<0 \
-		and aimed==0. and slam==0. and stunt=="" and motion.stunt_w<.002 \
-		and motion.landing>=.55 and motion.force==""
-	if not _settled:
-		rest_weight=1. if idle else 0.
-	else:
-		rest_weight=move_toward(rest_weight,1. if idle else 0.,dt*(5. if idle else 15.))
-	if rest_weight>0.:rest_pose.sample(motion._time,false)
+	rest_weight=0.
 	_settled=true
 	outfit.apply(self,dt,velocity)

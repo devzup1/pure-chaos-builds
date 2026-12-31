@@ -349,6 +349,7 @@ func _fly_chunk(dt):
 
 func _occupied(a):
 	if p.arts.claimed(a) or a in p.vortex_units or a in salvo:return true
+	if g.doom_selected and g.wanted.boss and a==g.wanted.boss.attacks.car:return true # Doom has it
 	if p.field>0.:
 		for row in p.field_units:
 			if row[0]==a:return true
@@ -378,13 +379,13 @@ func _awaken(dt):
 		var angle=p.t*2.4
 		var at=src+Vector3(33.*sin(angle),13.,33.*cos(angle))
 		fx.lightning(at+Vector3.UP*66.,at,.082,RUBY,.37)
-	if p.world:p.world.tremble(intensity)
+	if p.world:p.world.tremble(0. if p.doom_awake else intensity)
 
 func step(dt):
 	if p.awake>0. or intensity>0.:
 		intensity=move_toward(intensity,1. if p.awake>0. else 0.,dt*2.6)
 		if p.awake>0.:_awaken(dt)
-		elif p.world:p.world.tremble(intensity)
+		elif p.world:p.world.tremble(0. if p.doom_awake else intensity)
 	if wind_time>0.:_gust(dt)
 	if watch.size() or p.armed:_charges(dt)
 	if salvo.size():_salvo(dt)

@@ -29,6 +29,7 @@ var host_time=0.
 var order=0
 var cooldown=0.
 var awake=0.
+var doom_awake:=false
 var field=0.
 var field_units=[]
 var warp=0.
@@ -41,9 +42,12 @@ var vortex=0.
 var hole=Vector3.ZERO
 var vortex_units=[]
 var missiles=[]
+const BOLT_FADE:=.16
+var fading_bolts:=[]
 var focus=null
 var aim=Vector3.ZERO
 var cinema=0.
+var awakening=preload("res://awakening.gd").new()
 var cinema_length=1.
 var t=0.
 var hits=0
@@ -124,13 +128,23 @@ func wait(id:String)->float:
 	if (id=="gravity" and arts.gravity>0.) or (id=="portal" and arts.flow>0):return 0.
 	return recharge.get(id,0.)
 
+## She cannot awaken twice.
+func spent(id:String)->bool:return id=="awaken" and (doom_awake or awake>0.)
+
 func cycle(school:int,by:int):
 	variants[school]=posmod(variants[school]+by,SPELLS[school].size())
 	sfx.ui("ui_tick",.78,.94+.04*variants[school])
 
 func invoke(school:int):
+	if g.wanted.doom and g.wanted.doom.locked:return
 	if charging or cinema>0. or g.staged() or g.reeling() or host or school<0 or school>=6:return
 	var id=spell(school)
+	if spent(id):
+		if miss_rest<=0.:
+			sfx.cue("fizzle",mana(),.32,1.12)
+			miss_rest=.38
+		g.notice("%s   /   Already active"%TITLES[id],1.1)
+		return
 	if wait(id)>0.:
 		if miss_rest<=0.:
 			sfx.cue("fizzle",mana(),.32,1.12)
@@ -182,6 +196,7 @@ func reset_for_retry():
 	reset_arts()
 	blast.stop()
 	missiles.clear()
+	fading_bolts.clear()
 	field_units.clear()
 	vortex_units.clear()
 	field=0.
@@ -189,6 +204,7 @@ func reset_for_retry():
 	storm=0.
 	warp=0.
 	g.city.warp(warp_center,0.)
+	doom_awake=false
 	awake=0.
 	blast_factor=1.
 	guardian=false
@@ -293,6 +309,9 @@ func target(skill:int,limit=100.):
 
 func activate(skill:int,action="cast"):
 	if g.staged() or g.reeling():return
+	var doom=g.wanted.doom
+	if doom and doom.locked and skill not in [0,2,3,4]:return
+	if skill==12 and spent("awaken"):return
 	if host:
 		unhost()
 		return
@@ -353,8 +372,8 @@ func activate(skill:int,action="cast"):
 	if locked:pos=mid(focus)
 	var dir=(pos-src).normalized()
 	blast_factor=1.65 if awake>0 else 1.
-	if skill in [8,9,12] and g.cinematics and action!="silent":
-		cinema_length=1.55 if skill!=12 else 2.05
+	if skill in [8,9] and g.cinematics and action!="silent":
+		cinema_length=1.55
 		cinema=cinema_length
 		g.cine_yaw=g.yaw
 	match skill:
@@ -363,11 +382,8 @@ func activate(skill:int,action="cast"):
 			muzzle=g.hero.jab(dir)
 			# One launch per volley, even when Awakening splits it into three.
 			sfx.cue("bolt",muzzle,.49 if awake>0. else .57,.87 if awake>0. else 1.)
-			shoot(pos,false)
 			# a red reticle is a lock: the bolt follows whatever it was on
-			if locked and weaving._foe(focus):
-				missiles.back().append(focus)
-				missiles.back()[5]=1000.
+			shoot(pos,false,focus if locked and weaving._foe(focus) else null)
 			if awake>0:
 				# A wide fan turns toward different visible targets as the bolts travel.
 				var sought=[]
@@ -384,12 +400,8 @@ func activate(skill:int,action="cast"):
 						if cost<score and cost<24. and !g.trace(muzzle,mid(candidate)):
 							score=cost
 							best=candidate
-					shoot(pos+g.camera.global_basis.x*signum*maxf(1.6,pos.distance_to(muzzle)*.28),false)
-					if best:
-						sought.append(best)
-						var m=missiles.back()
-						m.append(best)
-						m[5]=1000.
+					shoot(pos+g.camera.global_basis.x*signum*maxf(1.6,pos.distance_to(muzzle)*.28),false,best)
+					if best:sought.append(best)
 		1,2:
 			charging=true
 			charge=0.
@@ -487,9 +499,11 @@ func activate(skill:int,action="cast"):
 			fx.burst(hole,9.,fx.LILAC,0,1.1)
 			pop.panic(hole,32.)
 		12:
-			sfx.cue("awaken",src,.88)
-			sfx.cue("evocation",src,1.18)
 			awake=22.
+			if g.cinematics and action!="silent":
+				awakening.start(g)
+				return true
+			sfx.cue("awaken",src,.88)
 			fx.wave(src,23.,fx.GOLD,1.17)
 			fx.lightning(src,src+Vector3.UP*98.,.54,fx.CRIMSON,1.24)
 			fx.spire(src-Vector3.UP,3.4,30.,fx.GOLD,1.9)
@@ -542,6 +556,9 @@ func release():
 		g.frame_watch.mark("charged_release",src)
 		recharge.heavy=HEAVY_REST
 		shoot(mid(focus) if focus else aim,true)
+		if _doom_lock(focus):
+			missiles.back().append(focus)
+			missiles.back()[5]=1000.
 		sfx.cue("charged",src,.97,.84)
 	elif slab:
 		weaving.slab_drop(true)
@@ -557,17 +574,25 @@ func release():
 	armed=false
 	charge=0.
 
-func shoot(pos:Vector3,big:bool):
+func _doom_lock(obj)->bool:
+	var boss=g.wanted.doom
+	return boss!=null and boss==g.wanted.boss and boss.vulnerable() and obj==boss.unit
+
+func shoot(pos:Vector3,big:bool,seek=null):
 	var src=(g.hero.hand(true)+g.hero.hand(false))*.5 if big else muzzle
 	if g.trace(mana(),src):src=mana() # up against a wall her palms reach through it
 	var vel=(pos-src).normalized()*(80. if big else 104.)
-	missiles.append([src,vel,2.,(4.5+charge*9. if big else 2.5)*blast_factor,big,src.distance_to(pos)])
+	var shot:=[src,vel,2.,(4.5+charge*9. if big else 2.5)*blast_factor,big,1000. if seek else src.distance_to(pos)]
+	# Slot 6 is the optional target. Only Wanda's primary has a fade time in slot 7.
+	if !big:shot.append_array([seek,BOLT_FADE])
+	missiles.append(shot)
 	fx.light(src,4.,4.)
 	fx.kick=maxf(fx.kick,.12 if big else .024)
 	g.punch=maxf(g.punch,4. if big else .7)
 
 ## way is the direction of the shot. What it hits is sent along it. A blast without one lifts everything around it.
-func impact(pos:Vector3,radius:float,push:float,weight:float,way:=Vector3.ZERO):
+func impact(pos:Vector3,radius:float,push:float,weight:float,way:=Vector3.ZERO,charged:=false):
+	if g.wanted.doom:g.wanted.doom.blast_contact(pos,radius,weight)
 	var center=pos
 	if center.y<.2:center.y=.2
 	fx.blast(center,radius,fx.CRIMSON,weight)
@@ -592,7 +617,10 @@ func impact(pos:Vector3,radius:float,push:float,weight:float,way:=Vector3.ZERO):
 			if Vector2(way.x,way.z).length()>.2:
 				d.y=0.
 				launch=(Vector3(way.x,0.,way.z).normalized()*1.1+d/maxf(1.5,d.length())).normalized()+Vector3.UP*.24
-			pop.impulse(a,launch.normalized()*push*(.33+.85*factor))
+			if charged and _doom_lock(a):
+				g.wanted.doom.struck(way.normalized()*push*(.33+.85*factor),true,near_<=3.)
+			else:
+				pop.impulse(a,launch.normalized()*push*(.33+.85*factor))
 		hits+=1
 
 # The charge grows in front of her outstretched palms. Keep it beyond the
@@ -622,6 +650,22 @@ func _draw_charge(hands:Vector3):
 		var v:=view*Vector3(randfn(0,.63),randfn(0,.63),randf_range(-radius*.6,radius*.6))
 		fx.mote(point+v,-v*4.,.24,.24)
 
+## Cosmetic only. A spent bolt cannot hit anything while its glow dies away.
+func _fade_bolts(dt:float):
+	for i in range(fading_bolts.size()-1,-1,-1):
+		var bolt=fading_bolts[i]
+		var u:float=bolt.age/bolt.duration
+		if u>=1.:
+			fading_bolts.remove_at(i)
+			continue
+		var opacity:=1.-smoothstep(0.,1.,u)
+		var at:Vector3=bolt.end+bolt.dir*(2.4*(1.-pow(1.-u,4.)))
+		var radius:=.135*sqrt(opacity)
+		fx.orb("spent_bolt"+str(i),at,radius,1,fx.CRIMSON,opacity)
+		fx.flash(at,radius*16.,fx.CRIMSON,opacity)
+		fx.line(at,at-bolt.dir*4.*opacity,radius*.51,fx.CRIMSON,opacity)
+		bolt.age+=dt
+
 func projectiles(dt):
 	# where everything that can be hit is, looked up once for all shots
 	var marks:=PackedVector3Array()
@@ -644,21 +688,33 @@ func projectiles(dt):
 	for i in range(missiles.size()-1,-1,-1):
 		var m=missiles[i]
 		var a=m[0]
-		if m.size()>6 and weaving._foe(m[6]):
+		var fade_time:float=m[7] if m.size()>7 else 0.
+		var primary:=fade_time>0.
+		if m.size()>6 and m[6] and weaving._foe(m[6]) and (!m[4] or _doom_lock(m[6])):
 			var toward=mid(m[6])-a
 			var steering=1.-exp(-dt*(44. if toward.length()<9. else 11.))
-			m[1]=m[1].lerp(toward.normalized()*104.,steering).normalized()*104.
-			if toward.length()<dt*105.:m[5]=0.
+			var speed:=80. if m[4] else 104.
+			m[1]=m[1].lerp(toward.normalized()*speed,steering).normalized()*speed
+			if !primary and toward.length()<dt*(speed+1.):m[5]=0.
 		var b=a+m[1]*dt
+		if primary:
+			# Sweep the last segment too, including a wall exactly at the aim point.
+			b=a+(m[1]*minf(dt,m[2])).limit_length(m[5]+.01)
 		m[2]-=dt
 		m[5]-=a.distance_to(b)
 		var hit=g.trace(a,b)
 		var point=hit.position if hit else b
-		var collided=!hit.is_empty() or m[5]<=0.
+		var collided=!hit.is_empty() or (!primary and m[5]<=0.)
+		if g.wanted.doom and g.wanted.doom.locked:
+			var contact:Vector3=g.wanted.doom.contact(a,point)
+			if contact.is_finite():
+				collided=true
+				point=contact
 		if !collided:
+			var reach_sq:float=pow(a.distance_to(b)+2.5,2.) if primary else 12.
 			for n in marks.size():
 				var ctr:=marks[n]
-				if ctr.distance_squared_to(b)>12.:continue
+				if ctr.distance_squared_to(b)>reach_sq:continue
 				var obj=foes[n]
 				if obj.broken or obj.world_hold or !obj.visible:continue
 				var size=1.48 if obj.kind=="car" else (girth(obj) if obj.kind in ["heli","boss"] else .74)
@@ -666,10 +722,10 @@ func projectiles(dt):
 					collided=true
 					point=ctr
 					break
-		if collided or m[2]<=0:
+		if collided or m[2]<=0. or m[5]<=0.:
 			if collided:
 				if m[4]:g.frame_watch.mark("charged_impact",point)
-				impact(point,m[3],m[3]*(3.4 if m[4] else 2.6),1.6 if m[4] else .51,m[1].normalized())
+				impact(point,m[3],m[3]*(3.4 if m[4] else 2.6),1.6 if m[4] else .51,m[1].normalized(),m[4])
 				if m[4]:
 					# Use the radius recorded at launch, even after charge has reset.
 					var power=clampf((m[3]-4.5)/9.,0.,1.)
@@ -680,6 +736,8 @@ func projectiles(dt):
 				elif bolt_hit_rest<=0.:
 					sfx.cue("hit",point,.48,1.23 if m[3]<3. else .98)
 					bolt_hit_rest=.074
+			elif primary:
+				fading_bolts.append({end=b,dir=m[1].normalized(),age=0.,duration=fade_time})
 			missiles.remove_at(i)
 		else:
 			m[0]=b
@@ -703,7 +761,7 @@ func projectiles(dt):
 					var back=minf(travel,(.9 if m[4] else .62)*j)
 					wake.append(b-along*back+lift_*sin(back*2.1-t*17.+i)*r*.42*j)
 				fx.ribbon(wake,r*(1.5 if m[4] else 1.9),fx.CRIMSON if i%2 else fx.CRIMSON.lerp(fx.LILAC,.45),.8,m[4])
-			if !fx.blind and (m[4] or m.size()>6 and awake>0.):
+			if !fx.blind and (m[4] or m.size()>6 and m[6] and awake>0.):
 				var side=along.cross(Vector3.UP if absf(along.y)<.97 else Vector3.BACK).normalized()
 				var across=along.cross(side)
 				for arm in 2:
@@ -720,6 +778,7 @@ func projectiles(dt):
 				var closing:float=maxf(0.,g.body.velocity.dot(along))+m[1].length()*.036
 				life=minf(life,travel/closing)
 			if life>.025:fx.mote(b,-m[1]*.036,r*5.,life)
+	if !fading_bolts.is_empty():_fade_bolts(dt)
 
 func step(dt:float,real_dt:float):
 	t+=dt
@@ -738,8 +797,9 @@ func step(dt:float,real_dt:float):
 			if id=="heavy" and !charging and !grab and !host and Input.is_action_pressed("pc_heavy"):activate(1,"heavy")
 			if g.equipped>=0 and spell(g.equipped)==id:sfx.ui("ui_tick",.7,1.34)
 	if awake>0. and awake<=dt:sfx.cue("release",mana(),.58,.72)
-	awake=maxf(0.,awake-dt)
+	awake=22. if doom_awake else maxf(0.,awake-dt)
 	cinema=maxf(0.,cinema-real_dt)
+	awakening.tick()
 	guard_hit=maxf(0.,guard_hit-dt)
 	if guardian:
 		guard_left-=dt

@@ -1,6 +1,64 @@
 extends RefCounted
 ## Release highlights, newest first. The full notes ship with the Windows build.
 const NOTES={
+	"2.13.4": [
+		"Choose Hulk or Doctor Doom before entering Combat. Earn six Scarlet Runes to summon your chosen boss.",
+		"Doom steals your powers through a giant pylon. Throw cars into its shield or fire from a distance to break it and reclaim Awakening.",
+		"Charged shots track Doom during his fight. Launch him through buildings with a charged shot or a vehicle, but repeated hits meet more resistance.",
+		"Knock Doom into the water and he bursts back out firing missiles. His awakened barrage now travels at 70% of fast flight speed.",
+		"At 25% health, Doom targets Starlake. You have 15 seconds to reach the bridge or get clear of the city.",
+		"New cinematic sound effects accompany the power drain, the pylon collapse and the final showdown. The explosion fades into rubble in one continuous shot.",
+		"Doom's pylon reflects the skyline in brushed steel and brass. Dust now follows the falling tower all the way to the ground.",
+		"Thrown buildings explode after six seconds in the air. Primary bolts that miss fade away without exploding.",
+		"Destroyed buildings and streetlights go dark. Cars and pedestrians stay out of the ruins until a new game.",
+		"Traffic stops spawning on the bridge after the blast. Drivers heading toward the ruins turn around and merge into the lane back to Eastmere.",
+		"Sea foam follows the waves along the shoreline. The city blast meets the water in a ring of spray.",
+		"Open Changelog in PlayPureChaos to revisit release notes. In the game, scroll long entries with the mouse wheel, Page Up and Page Down, or the controller shoulder buttons."
+	],
+	"2.13.3": [
+		"Doom's bomb is one giant, solid ball of green fire. Nothing covers the camera any more, the scene has its old length, and the whole city is drawn however far away it is.",
+		"Doom tears a green portal open in the ground with two thick, crackling beams, and the pylon rises out of it.",
+		"Awakened Doom attacks 10 % more often and has a new attack: eight seconds of missiles that follow Wanda for three seconds each.",
+		"When Doom throws Wanda she flies through the buildings in her way, roofs too. Breaking free of his grip takes a tenth fewer presses.",
+		"A red X marks the powers the pylon has stolen."
+	],
+	"2.13.2": [
+		"Doom's bomb burns deep green, swallows the city and then rolls over the camera. Nothing of the city can be seen while it goes.",
+		"When the dust parts, only black ground and rubble are left: no trees, lamps, cars or people.",
+		"The camera shakes hard and fast while the bomb goes off. The camera shake option sets how much."
+	],
+	"2.13.1": [
+		"Burn marks follow the slope of the beach and the bridge, so the ground no longer cuts them off.",
+		"Hulk no longer lies about on the beach. He lands on his feet and jumps straight back to the road.",
+		"The bridge has steady traffic and people walking across. Streets are busier and stay busy as Wanda runs or flies through them."
+	],
+	"2.13.0": [
+		"Doom's pylon unfolds when it is out: feet dig into the ground, plates and a crown open, gears turn. Wanda's power streams into it from her whole body.",
+		"Beams stop on the body they hit, with a bright core, sharp shards and sparks. This includes the end of the Hulk.",
+		"Doom's rise and throw run in one smooth shot, and he stays in view. The explosion covers the whole city before the buildings go. Captions are gone.",
+		"Thrown buildings bring down others on their way and explode harder. Doom has 60 % more health, his pylon 30 %.",
+		"Fire surrounds Doom and Wanda once they awaken, and her wings grow out of her back. Awakening cannot be used twice.",
+		"The camera moves a little as Wanda runs and flies, much more when she is knocked down, and shakes lightly at large magic explosions."
+	],
+	"2.12.0": [
+		"Both cities have beaches now, with rocks, shells, driftwood, dune grass and umbrellas. Waves run up the sand.",
+		"The water is clear at the shore, then turquoise, then deep blue. Foam gathers on sand and around rocks, and far water mirrors the sky.",
+		"Footprints stay in the sand for a while. The waves wash away those near the water.",
+		"Street lamps, car lights and magic have a soft halo. Cars light the road ahead and glow red behind.",
+		"Soft shade gathers under furniture and cars, in corners and in gaps. The edges of walls and boxes are rounded and catch the light."
+	],
+	"2.11.16": [
+		"Doom's cutscenes are new, with clear shots and short captions. The view of the falling city is free of haze, and the portal is plain green.",
+		"New attack: Doom grabs you with his magic. Mash jump to break free, or he throws you into a tall building and you cannot recover until you land.",
+		"Doom and his pylon have twice the health. His sounds are much louder, and his energy ball and attacks have finer detail and clean edges.",
+		"Everywhere outside the red walls is now safe from the falling ball.",
+		"Awakening has a longer, more dramatic scene. Motion blur now covers the sky and fast turns evenly, and Wanda stays sharp."
+	],
+	"2.11.15": [
+		"Doctor Doom has new, snappier animations. He aims his arm at you, leans into flight, flinches when hit and his cape moves with the wind.",
+		"Doom no longer gets stuck in buildings or on walls, and he keeps some distance instead of standing inside you.",
+		"The cars he throws reach you more reliably. Roofs and the bridge deck stop his lightning."
+	],
 	"2.11.14": [
 		"Game Over follows Wanda's landing. Restart during the Hulk fight returns you to the start of the fight in the same city.",
 		"Banner's camera stays clear. Hulk breaks streetlights. His charged clap deals 65 to 90 damage across the map. Smash reaches 38 metres.",

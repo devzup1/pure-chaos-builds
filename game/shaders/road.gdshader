@@ -6,6 +6,7 @@ uniform sampler2D mirror : hint_default_black, filter_linear, repeat_disable; //
 uniform float mirrored = 0.0;
 uniform mat4 seen; // project through the camera used for the most recent reflection
 uniform bool bridge = false; // the deck: one straight road without crossings
+uniform sampler2D power_grid : filter_nearest, repeat_disable;
 varying vec3 world;
 void vertex() { world = VERTEX; }
 void fragment() {
@@ -62,11 +63,20 @@ void fragment() {
 	float exposed = iron * (.93 - .47 * smoothstep(.45, .85, fine));
 	rough = mix(rough, .37 + .27 * worn.a, iron);
 	bent = normalize(mix(bent, vec3(.0, 1., .0), iron * .6));
-	float pool = dot(vec2(r - 5.9, along - 15.0), vec2(r - 5.9, along - 15.0));
-	EMISSION = col * vec3(1.0, .72, .42) * dusk * 1.5 * exp(-pool * .045);
+	ruin(world, bent, col, rough);
+	exposed *= 1.0 - ashes * step(max(abs(p.x), abs(p.y)), 316.0);
+	// Sample the pole that owns this pool, on the correct side of the street.
+	vec2 side = step(vec2(0.),s)*2.-1.;
+	vec2 pole = p-s+side*(ns ? vec2(7.33,15.) : vec2(15.,7.33));
+	if (bridge) pole=vec2(round(p.x/30.)*30.,side.y*8.);
+	vec2 delta = vec2(r-5.9,bridge ? p.x-pole.x : along-15.);
+	float pool = dot(delta,delta);
+	float supply = texelFetch(power_grid,ivec2(floor(pole*.2+72.5)),0).r;
+	EMISSION = col * vec3(1.0, .72, .42) * dusk * 1.5 * exp(-pool * .045) * supply;
 	rough = clamp(rough * (.95 - .25 * smoothstep(.5, .8, patchy)), .3, 1.0);
 	// last night's rain: damp patches, with standing water in the dips and along the kerbs
 	float dip = noise(p * .17 + 7.0) * .72 + noise(p * .8) * .2 + a.g * .16 + .13 * smoothstep(4.4, 6.9, r) + .13 * wet - .06 * step(9.0, along) * (1.0 - smoothstep(0.0, 2.0, r));
+	dip -= ashes * step(max(abs(p.x), abs(p.y)), 316.0); // no puddle outlasts it
 	float damp = smoothstep(.55, .68, dip), water = smoothstep(.675, .70, dip);
 	damp = max(damp, wet * .8);
 	col *= 1.0 - .42 * damp;

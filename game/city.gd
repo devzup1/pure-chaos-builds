@@ -6,6 +6,7 @@ extends Node3D
 const Rubble := preload("res://rubble.gd")
 const Rooms := preload("res://rooms.gd")
 const Shore := preload("res://shore.gd")
+const Beach := preload("res://beach.gd")
 enum { MASS, EDGE, DETAIL, POLE, GLASS, ROUND, BARREL, AD }
 const PARKS := [Vector2i(0,0), Vector2i(2,1), Vector2i(-3,2), Vector2i(-2,-3), Vector2i(3,-4), Vector2i(0,3), Vector2i(-4,-2), Vector2i(4,3), Vector2i(-5,-5), Vector2i(14,0), Vector2i(12,2), Vector2i(16,-3)]
 const STOREY := 3.3
@@ -50,7 +51,11 @@ class Piece:
 		mm.set_instance_transform(slot,by*xf)
 	func restore() -> void:
 		mm.set_instance_transform(slot,xf)
+		mm.set_instance_color(slot,tone)
 		gone = false
+	func cut_power() -> void:
+		# City material alpha is the electrical supply, independent of surface tint.
+		mm.set_instance_color(slot,Color(tone,0.))
 
 # One block of storeys: a box, or a cylinder for round towers.
 class Shell:
@@ -151,6 +156,13 @@ var lifts : Array = []
 var spots : Array = []        # places outdoors where people sit or stand
 var chip_limit := 550
 var _batches := {}
+var burnt := false # the first city is gone: nobody walks or drives there any more
+## The road and pavement shaders share this grid. Red is one socket per pole,
+## green is one per quadrant of a lot (one, two or four buildings per block).
+var _power:=Image.create(288,144,false,Image.FORMAT_RG8)
+var _supply:=ImageTexture.create_from_image(_power)
+var _power_dirty:=false
+
 var gloom := 0.0 # lamps come on under a dark sky
 var piles : Array[Vector3] = []
 var _centre := Vector2(5,-85) # where the towers stand tallest, and how far that reaches
@@ -165,6 +177,7 @@ var _glass : ShaderMaterial
 var _land : RID
 var _bodies : Array[RID] = []
 var _shapes := {}
+var prints := preload("res://footprints.gd").new()
 var _current_hour := 18.0
 var _green := true
 var _owner : Structure
@@ -276,7 +289,7 @@ static func street_y(x:float,z:float) -> float:
 		if on_deck(x,z):
 			return deck_y(x)+.15*smoothstep(6.75,7.15,absf(z))
 		if inland(x,z)<0.:
-			return BED
+			return Beach.sand(x,z)
 	var r := minf(absf(fposmod(x+30.,60.)-30.),absf(fposmod(z+30.,60.)-30.))
 	return lerpf(ROAD_Y,0.0,smoothstep(6.75,7.15,r))
 
@@ -291,7 +304,11 @@ static func on_deck(x:float,z:float) -> bool:
 	return x>306.8 and x<713.2 and absf(z)<12.
 
 func open_water(p:Vector3) -> bool:
-	return (absf(p.x)>312. or absf(p.z)>312.) and inland(p.x,p.z)<0. and not (on_deck(p.x,p.z) and p.y>deck_y(p.x)-1.5)
+	return (absf(p.x)>312. or absf(p.z)>312.) and inland(p.x,p.z)<0. and not (on_deck(p.x,p.z) and p.y>deck_y(p.x)-1.5) and Beach.sand(p.x,p.z)<SEA
+
+## Deep enough to go under in. In the shallows things come to rest on the sand.
+func deep_water(p:Vector3) -> bool:
+	return open_water(p) and Beach.sand(p.x,p.z)<SEA-1.2
 
 ## Use the swept path to place the spray at the waterline, even for a fast throw.
 func enter_water(from:Vector3,to:Vector3,size:float) -> bool:
@@ -300,7 +317,7 @@ func enter_water(from:Vector3,to:Vector3,size:float) -> bool:
 		var at:=to
 		if from.y>to.y:at=from.lerp(to,(from.y-SEA)/(from.y-to.y))
 		splash.emit(at,size)
-	return true
+	return deep_water(to)
 
 ## Drag takes the sideways speed out of the impact. Below the surface, motion
 ## is always downwards, even if the object was spinning or sliding on entry.
@@ -312,7 +329,7 @@ static func sinking_velocity(velocity:Vector3,dt:float) -> Vector3:
 ## The street, or below the bridge the sea bed.
 func ground_y(p:Vector3) -> float:
 	var y := street_y(p.x,p.z)
-	return BED if y>p.y+1. and on_deck(p.x,p.z) and inland(p.x,p.z)<0. else y
+	return Beach.sand(p.x,p.z) if y>p.y+1. and on_deck(p.x,p.z) and inland(p.x,p.z)<0. else y
 
 ## Inside one of the buildings, below its roof. One that is just coming down still counts.
 func under_roof(p:Vector3) -> bool:
@@ -365,7 +382,8 @@ func build() -> void:
 	_glass.render_priority = -1 # behind smoke and magic: panes used to glint through a cloud in front of them
 	_sign.set_shader_parameter("atlas",preload("res://assets/signs.res"))
 	var cube := BoxMesh.new()
-	_meshes = [cube,cube,cube,_drum(8),cube,_drum(40),_drum(20),cube]
+	var soft := _rounded_cube()
+	_meshes = [soft,soft,soft,_drum(8),cube,_drum(40),_drum(20),cube]
 	_land = _body()
 	_pave()
 	_waterfront()
@@ -383,7 +401,9 @@ func build() -> void:
 	_isle()
 	_flush()
 	_index_structures()
+	flush_power()
 	get_viewport().use_occlusion_culling = true
+	RenderingServer.global_shader_parameter_set("ashes",0.)
 	set_time(_current_hour)
 	set_signal(_green)
 
@@ -408,6 +428,51 @@ func _isle() -> void:
 			_signal(Vector3(60*x,0,60*z))
 	rng.state = dice
 
+## A cube whose edges and corners have faces of their own. They are folded flat here; the shader opens them to a width that
+## suits the size of each box (round_edge in city.gdshaderinc). As many corner points as a plain cube.
+static func _rounded_cube() -> ArrayMesh:
+	var points := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var folds := PackedFloat32Array()
+	var index := PackedInt32Array()
+	var at := {} # [corner, axis of the face]: point
+	for corner in 8:
+		var way := Vector3(1 if corner&1 else -1,1 if corner&2 else -1,1 if corner&4 else -1)
+		for axis in 3:
+			var normal := Vector3.ZERO
+			normal[axis] = way[axis]
+			at[[corner,axis]] = points.size()
+			points.append(way*.5)
+			normals.append(normal)
+			folds.append_array([way.x-normal.x,way.y-normal.y,way.z-normal.z,0.])
+	var tri := func(a:int,b:int,c:int) -> void:
+		var open := func(i:int) -> Vector3: return points[i]-Vector3(folds[i*4],folds[i*4+1],folds[i*4+2])*.1
+		var pa : Vector3 = open.call(a)
+		var out : Vector3 = (open.call(b)-pa).cross(open.call(c)-pa)
+		index.append_array([a,b,c] if out.dot(pa)<0. else [a,c,b])
+	for axis in 3:
+		var b := 1<<((axis+1)%3)
+		var c := 1<<((axis+2)%3)
+		for side in [0,1<<axis]:
+			tri.call(at[[side,axis]],at[[side|b,axis]],at[[side|c,axis]])
+			tri.call(at[[side|b,axis]],at[[side|b|c,axis]],at[[side|c,axis]])
+		# the four edges along this axis, between the faces of the two others
+		for q in [0,b,c,b|c]:
+			var one := (axis+1)%3
+			var two := (axis+2)%3
+			tri.call(at[[q,one]],at[[q,two]],at[[q|1<<axis,one]])
+			tri.call(at[[q,two]],at[[q|1<<axis,two]],at[[q|1<<axis,one]])
+	for corner in 8:tri.call(at[[corner,0]],at[[corner,1]],at[[corner,2]])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = points
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_CUSTOM0] = folds
+	arrays[Mesh.ARRAY_INDEX] = index
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays,[],{},Mesh.ARRAY_CUSTOM_RGBA_FLOAT<<Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+	return mesh
+
 func _drum(sides:int) -> CylinderMesh:
 	var m := CylinderMesh.new()
 	m.radial_segments = sides
@@ -415,9 +480,44 @@ func _drum(sides:int) -> CylinderMesh:
 	m.height = 1
 	return m
 
+func _socket(p:Vector2)->Vector2i:
+	return Vector2i((p*.2+Vector2(72.5,72.5)).floor())
+
+func lamp_power(home:Vector3,on:bool):
+	var cell:=_socket(Vector2(home.x,home.z))
+	var value:=_power.get_pixelv(cell)
+	value.r=1. if on else 0.
+	_power.set_pixelv(cell,value)
+	_power_dirty=true
+
+func _lot_power(g:Structure,on:bool):
+	if !g.rect.has_area():return
+	var block:Vector2=(g.rect.get_center()/60.).floor()*60.+Vector2(30.,30.)
+	for x in [-10.,10.]:
+		for z in [-10.,10.]:
+			var sample_at:=block+Vector2(x,z)
+			if !g.rect.has_point(sample_at):continue
+			var cell:=_socket(sample_at)
+			var value:=_power.get_pixelv(cell)
+			value.g=1. if on else 0.
+			_power.set_pixelv(cell,value)
+			_power_dirty=true
+
+func flush_power():
+	if _power_dirty:
+		_supply.update(_power)
+		_power_dirty=false
+
+func _blackout(g:Structure,keep_mesh:bool):
+	_lot_power(g,false)
+	if !keep_mesh:return
+	for p in g.pieces:p.cut_power()
+	for s in g.shells:s.piece.cut_power()
+
 func _shader(name_:String) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/%s.gdshader"%name_)
+	if name_ in ["road","pave"]:mat.set_shader_parameter("power_grid",_supply)
 	mat.set_shader_parameter("skin",preload("res://assets/skin.res"))
 	mat.set_shader_parameter("relief",preload("res://assets/relief.res"))
 	_materials.append(mat)
@@ -561,6 +661,16 @@ func _push(kind:int,p:Vector3,size:Vector3,color:Color,data:=Color(0,0,0,0),rot:
 		_owner.pieces.append(piece)
 	return piece
 
+## A scene that shows the whole city from afar: nothing of it may drop out with the distance.
+var distant := false
+var _details := []
+func far_sight(on:bool) -> void:
+	if on == distant:
+		return
+	distant = on
+	for d in _details:
+		d[0].visibility_range_end = 0. if on else d[1]
+
 func _flush() -> void:
 	var reach := [0.,520.,210.,300.,430.,0.,420.,240.]
 	for key in _batches:
@@ -587,6 +697,7 @@ func _flush() -> void:
 		if reach[kind] > 0. and key.w == 0:
 			node.visibility_range_end = reach[kind]
 			node.visibility_range_end_margin = 14
+			_details.append([node,reach[kind]])
 		node.extra_cull_margin = 6
 		add_child(node)
 	_batches.clear()
@@ -1187,6 +1298,8 @@ func _waterfront() -> void:
 	for r : Rect2 in [HOME,ISLE]:
 		Shore.quay(self,r)
 	Shore.bed(self)
+	Beach.build(self)
+	add_child(prints)
 	Shore.bridge(self)
 	_owner = null
 	# Distant coast. Each slab sits a little lower than the last, so no two tops coincide.
@@ -1230,6 +1343,7 @@ func _index_structures() -> void:
 			g.bounds = g.bounds.merge(p.bounds)
 		if g.rect.has_area():
 			buildings.append(g)
+			_lot_power(g,true)
 			if g.core != Vector3.ZERO:
 				lifts.append(g)
 		for x in range(floori(g.bounds.position.x/CELL),floori(g.bounds.end.x/CELL)+1):
@@ -1255,7 +1369,10 @@ func _index_structures() -> void:
 	_scorch_material = _shader("scorch")
 	_scorch = MultiMesh.new()
 	_scorch.transform_format = MultiMesh.TRANSFORM_3D
-	_scorch.mesh = PlaneMesh.new()
+	var sheet := PlaneMesh.new()
+	sheet.subdivide_width = 20 # enough points to follow the slope of the beach
+	sheet.subdivide_depth = 20
+	_scorch.mesh = sheet
 	_scorch.use_custom_data = true
 	_scorch.instance_count = SCAR_LIMIT
 	_scorch.visible_instance_count = 0
@@ -1268,9 +1385,10 @@ func _index_structures() -> void:
 	add_child(ground_marks)
 
 func _mark(pos:Vector3,radius:float) -> void:
-	if pos.y > radius*.79 or pos.y<-.5:
+	var high := pos.y-street_y(pos.x,pos.z)
+	if high > radius*.79 or high<-.5:
 		return
-	var r := clampf(radius*.82-pos.y*.32,1.28,13.7)
+	var r := clampf(radius*.82-high*.32,1.28,13.7)
 	for i in range(_scars.size()-1,-1,-1):
 		var spot := _scars[i]
 		if Vector2(spot.x-pos.x,spot.y-pos.z).length()<r*.45:
@@ -1288,7 +1406,8 @@ func _repaint() -> void:
 		# every mark gets its own height, so overlapping burns never flicker
 		var y := street_y(spot.x,spot.y)+.034+i*.0016
 		_scorch.set_instance_transform(i,Transform3D(Basis.IDENTITY.scaled(Vector3(spot.z,1,spot.z)),Vector3(spot.x,y,spot.y)))
-		_scorch.set_instance_custom_data(i,Color(spot.w,spot.z,0,0))
+		var lies := 0. if inland(spot.x,spot.y)>=0. else (2. if on_deck(spot.x,spot.y) else 1.) # street, sand, bridge
+		_scorch.set_instance_custom_data(i,Color(spot.w,spot.z,lies,.034+i*.0016))
 
 func _distance(box:AABB, point:Vector3) -> float:
 	return point.distance_to(point.clamp(box.position,box.end))
@@ -1444,6 +1563,8 @@ func _salvage(g:Structure,level:Object) -> void:
 			discard.append(it)
 			continue
 		it.owner = g
+		# Furniture that falls from the destroyed room loses its baked indoor light.
+		it.tint.a = 0.
 		it.solid = -1
 		g.salvage.append(it)
 		count += 1
@@ -1462,6 +1583,8 @@ func _close_shell(g:Structure,s:Shell,falling:=false) -> void:
 	if not falling:s.clear_fragments()
 	for level in s.open.values():
 		if falling and level.node:
+			for batch in level.node.get_children():
+				if batch is GeometryInstance3D:batch.set_instance_shader_parameter("outage",1.)
 			s.fragments.append(level.node)
 			level.node=null
 		_drop_level(level)
@@ -1470,12 +1593,15 @@ func _close_shell(g:Structure,s:Shell,falling:=false) -> void:
 		_set_solid(g,i,false)
 	s.slice_solids.clear()
 	if s.slices:
-		if falling and s.slices.visible:s.fragments.append(s.slices)
+		if falling and s.slices.visible:
+			s.slices.set_instance_shader_parameter("outage",1.)
+			s.fragments.append(s.slices)
 		else:s.slices.queue_free()
 		s.slices = null
 
 func _collapse(g:Structure,pos:Vector3,force:float) -> void:
 	g.lost = true
+	_blackout(g,!g.shells.is_empty())
 	havoc.emit(120.,pos)
 	g.damaged = true
 	_queue = _queue.filter(func(job): return job[0]!=g)
@@ -1850,6 +1976,7 @@ func repair(pos:Vector3,radius:float,selection=null) -> bool:
 		kit.restore(g)
 		g.hits.clear()
 		g.lost = false
+		_lot_power(g,true)
 		g.damaged = false
 		g.strength = 0.0
 		g.sink = -1.0
@@ -1915,6 +2042,7 @@ static func _advance_shard(chunk:Chip,dt:float,city:Node3D=null) -> void:
 func tick(dt:float,player:Vector3) -> void:
 	_hero = player
 	_sound_clock += dt
+	prints.tick(dt)
 	_patrol -= dt
 	# Catch-up ticks share a rendered frame. Never let them multiply
 	# interior construction after a charged hit or a chain explosion.
@@ -2039,3 +2167,53 @@ func ride(g:Structure,y:float) -> void:
 		if s.style!=3 and y>s.box.position.y-.1 and y<s.box.end.y-.1:
 			open_storey(g,s,roundi((y-s.box.position.y)/STOREY))
 			return
+
+# Detach the live facade and turn off the same solids used by normal demolition.
+# Suppress per-floor simulations when the entire district is inside the blast.
+func uproot(g:Structure,keep_mesh:=true):
+	if g.lost:return
+	g.lost=true
+	_blackout(g,keep_mesh)
+	g.damaged=true
+	for i in g.solids.size():_set_solid(g,i,false)
+	if g.ground:
+		_drop_level(g.ground)
+		g.ground=null
+	for shell in g.shells:
+		_close_shell(g,shell)
+		if shell.occluder:shell.occluder.visible=false
+	kit.drop(g.items)
+	kit.drop(g.salvage)
+
+func carry_structure(g:Structure,by:Transform3D):
+	for shell in g.shells:
+		if !shell.piece.gone:shell.piece.shift(by)
+	for piece in g.pieces:
+		if !piece.gone:piece.shift(by)
+
+## What stands between the houses goes too: trees, lamps, benches, signals. The ground is left black.
+func burn_down():
+	burnt = true
+	RenderingServer.global_shader_parameter_set("ashes",1.)
+	var bare := []
+	for cell in kit._grid.values():
+		for it in cell:
+			# what houses still standing own goes with them; what fell out of others would stay behind
+			if (not it.owner or it.owner.get("lost")!=false) and HOME.has_point(Vector2(it.xf.origin.x,it.xf.origin.z)):bare.append(it)
+	kit.drop(bare)
+	for g in _all:
+		var c:Vector3 = g.bounds.get_center()
+		if not g.lost and not g in buildings and HOME.has_point(Vector2(c.x,c.z)):level_structure(g)
+
+func level_structure(g:Structure):
+	if g.sink>=0.:
+		_falling.erase(g)
+		g.sink=-1.
+		if g.rubble:
+			g.rubble.queue_free()
+			g.rubble=null
+	uproot(g,false)
+	for shell in g.shells:
+		shell.clear_fragments()
+		shell.piece.remove(true)
+	for piece in g.pieces:piece.remove(true)

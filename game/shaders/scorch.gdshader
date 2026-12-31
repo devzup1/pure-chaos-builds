@@ -2,11 +2,22 @@
 shader_type spatial;
 render_mode world_vertex_coords, depth_draw_never;
 #include "res://shaders/city.gdshaderinc"
+#include "res://shaders/shore.gdshaderinc"
 uniform float clock_s;
 varying vec3 world;
 varying flat vec4 prm;
-void vertex() { world = VERTEX; prm = INSTANCE_CUSTOM; }
+// INSTANCE_CUSTOM: when it burnt, radius, what it lies on (0 street, 1 sand, 2 bridge), height above that
+void vertex() {
+	prm = INSTANCE_CUSTOM;
+	if (prm.z > 1.5) // same as city.gd deck_y
+		VERTEX.y = -.15 + 13.0 * smoothstep(0.0, 150.0, min(VERTEX.x - 312.0, 708.0 - VERTEX.x)) + .15 * smoothstep(6.75, 7.15, abs(VERTEX.z)) + prm.w;
+	else if (prm.z > .5) VERTEX.y = sand_y(VERTEX.xz) + .03 + prm.w;
+	world = VERTEX;
+}
 void fragment() {
+	// nothing hangs in the air past the quay or the side of the bridge
+	bool deck = world.x > 306.8 && world.x < 713.2 && abs(world.z) < 12.0;
+	if (prm.z > 1.5 ? !deck : prm.z < .5 && !deck && off_shore(world.xz) > 0.0) discard;
 	vec2 p = UV * 2.0 - 1.0;
 	float age = max(0.0, clock_s - prm.x), edge = length(p);
 	float n = .51 * noise(world.xz * 1.93) + .29 * noise(world.xz * 5.0) + .2 * noise(world.xz * 14.0);

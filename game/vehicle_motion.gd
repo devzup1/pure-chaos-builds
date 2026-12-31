@@ -224,8 +224,8 @@ func support(pop,car,depth:float)->float:
 				return car.position.y+RISE+_probe.get_travel().y
 	# The deck is only a floor from above. A car under the bridge should
 	# fall through the waterline rather than snap up onto the roadway.
-	if pop._city.open_water(car.position):return -INF
-	var street:float=pop._city.street_y(car.position.x,car.position.z)
+	if pop._city.deep_water(car.position):return -INF
+	var street:float=pop._city.ground_y(car.position)
 	if car.position.y<=street+depth:return street
 	return -INF
 
@@ -336,6 +336,9 @@ func step(pop,car,dt:float):
 	to=pop._city.fence(to)
 	car.floor_hit_y=-INF
 	car.position=pop._sweep(car,to,held)
+	if not held and pop.squad and pop.squad.doom and pop._clock-car.flung<4. and car.vel.length_squared()>196.:
+		var doom=pop.squad.doom
+		if doom.recoil.vehicle_hit(doom,car,old):return
 	if not held and pop.sink(car,old):return
 	var end:Vector3=car.position
 	if not held and car.vel.length_squared()>27.:pop._impact(car,old)
@@ -352,7 +355,7 @@ func step(pop,car,dt:float):
 		# A suspended vehicle already swept its entire oriented hull above.
 		# Save the extra resting contact probe until release or ground approach.
 		ground=support(pop,car,.065 if car.sliding else .012)
-	var road:float=pop._city.BED if pop._city.open_water(car.position) else pop._city.ROAD_Y
+	var road:float=minf(pop._city.ground_y(car.position),pop._city.ROAD_Y)
 	if car.position.y<road:
 		car.position.y=road
 		ground=maxf(road,ground)

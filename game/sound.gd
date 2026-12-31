@@ -4,7 +4,7 @@ const BANK=preload("res://sound_bank.gd").CUES
 const BEDS=["street","night","room","shore","wind","rain","pour","coil","aura","gravity","score"]
 const DISTRICT=["car_pass","siren","horn","skid","passerby"]
 const LIGHT=["step","indoor","wanda_step","wanda_indoor","cloth","debris","metal","wood","splash","fizzle","glass"]
-const HEAVY=["evocation","blast","collapse","awaken","thunder","thunderclap","far_thunder","vortex","storm","repulse","charged","rumble"]
+const HEAVY=["siphon","surge","lance","ruin","evocation","blast","collapse","awaken","thunder","thunderclap","far_thunder","vortex","storm","repulse","charged","rumble"]
 const GAPS={evocation=4.7,bolt=.058,hit=.064,blast=.122,glass=.12,creak=.72,collapse=.66,thunder=1.3,
 	strike=.18,masonry=.14,debris=.3,siren=5.,skid=2.,horn=4.,shot=.075,cloth=.23,
 	ui_tick=.048,ui_back=.08,whoosh=.38,car_pass=2.1,rumble=.55,crash=.17,step=.105,indoor=.105,wanda_step=.105,wanda_indoor=.105,passerby=.11,
@@ -15,6 +15,8 @@ const LEVEL={bolt=.77,shot=.82,hit=.76,shield_hit=.76,blast=1.19,collapse=1.06,
 	strike=.91,storm=.93,awaken=1.06,rumble=.85,glass=.72,metal=.72,wood=.74,creak=.73,
 	car_pass=.48,horn=.45,skid=.54,siren=.64,debris=.64,masonry=.81,crash=.9,
 	swing=.92,punch=1.08,grapple=.91}
+# evens out the loudness of the samples the bosses use
+const FOE={bolt=.62,surge=1.5,siphon=2.,lance=1.05,ruin=1.5,blast=.95,charged=1.35,strike=1.3,thunder=1.75,throw=1.2,rumble=1.2,grip=1.3,pulse=1.2}
 const POOL=36
 const FALL_VOICES:=3
 # The boss theme opens with eleven near-silent seconds. It enters just before its first hit,
@@ -98,6 +100,40 @@ func _route():
 		AudioServer.add_bus_effect(0,guard)
 
 var gamma_voice:AudioStreamPlayer
+# The camera can travel a kilometre during a shot. These stereo mixes follow
+# the scene clock, independent of the 3D attenuation and combat voice pool.
+const FILMS={
+	"arrive":preload("res://audio/scene_arrive.res"),
+	"rise":preload("res://audio/scene_rise.res"),
+	"warning":preload("res://audio/scene_warning.res"),
+	"impact":preload("res://audio/scene_impact.res"),
+	"lost":preload("res://audio/scene_lost.res"),
+	"end":preload("res://audio/scene_end.res")
+}
+var film_player:=AudioStreamPlayer.new()
+var film_name:=""
+var film_sync:=0.
+
+func _film(b,paused:bool,dt:float):
+	var key:String=b.scene if b and b.on else ""
+	if key=="impact" and b.expired:key="lost"
+	if key!=film_name:
+		film_player.stop()
+		film_name=key
+		film_player.stream=FILMS.get(key)
+		if film_player.stream:
+			film_player.play(b.time)
+			film_sync=.35
+	if film_name=="":return
+	if paused!=film_player.stream_paused:film_player.stream_paused=paused
+	if paused:return
+	duck=maxf(duck,.96)
+	film_sync-=dt
+	if film_sync<=0. and b.time<film_player.stream.get_length()-.1:
+		var position:=film_player.get_playback_position()+AudioServer.get_time_since_last_mix()
+		if !film_player.playing or absf(position-b.time)>.115:
+			film_player.play(b.time)
+		film_sync=.24
 var gamma_key:=""
 var gamma_duration:=0.
 var gamma_age:=0.
@@ -131,11 +167,16 @@ func _ready():
 	# A dedicated generator prevents audio variants from changing simulation outcomes.
 	rng.seed=512497
 	_route()
+	film_player.bus="Chaos roar"
+	add_child(film_player)
 	for key in BANK:
 		var group=[]
 		for i in BANK[key]:
 			group.append(load("res://audio/%s_%d.wav"%[key,i]))
 		samples[key]=group
+	for key in ["siphon","surge","lance","ruin"]:
+		samples[key]=[load("res://audio/doom_"+key+".res")]
+	samples.awaken=samples.surge
 	for i in 5:
 		var p=AudioStreamPlayer.new()
 		p.bus="Chaos UI"
@@ -195,6 +236,8 @@ func _exit_tree():
 	stop_all()
 
 func stop_all():
+	film_player.stop()
+	film_name=""
 	stop_hulk()
 	for p in _fall_active.values():
 		p.stop()
@@ -247,18 +290,24 @@ func _gain(distance:float,radius:float)->float:
 	# Smooth falloff from the close camera to the edge of the audible district.
 	return (1.-smoothstep(radius*6.,radius*10.,distance))/sqrt(1.+pow(distance/radius,2.))
 
-func cue(key:String,at:Vector3,gain:float=1.,pitch:float=1.):
+## A boss's own sounds. They carry across the arena, skip the compressor, hold the music down, and never
+## share a voice limit with the same sample in the hero's hands.
+func foe(key:String,at:Vector3,gain:float=1.,pitch:float=1.):cue(key,at,gain,pitch,true)
+
+func cue(key:String,at:Vector3,gain:float=1.,pitch:float=1.,boss:=false):
 	var street=key in DISTRICT
-	if gain<=0. or (ambient if street else volume)<.005 or clock<due.get(key,0.):return
+	var tag="boss "+key if boss else key
+	if gain<=0. or (ambient if street else volume)<.005 or clock<due.get(tag,0.):return
 	var g=get_parent()
 	if g.page!="play":return
 	var heavy=key in HEAVY
 	var light=key in LIGHT
 	var radius=35. if heavy else (17. if street else (9. if light else 14.))
 	if key=="passerby":radius=3.8
+	if boss:radius=90.
 	var attenuation=_gain(g.camera.global_position.distance_to(at),radius)
 	if attenuation<.022:return
-	var weight=3. if heavy else (1. if light or street else 2.)
+	var weight=5. if boss else 3. if heavy else (1. if light or street else 2.)
 	var best=null
 	var oldest=null
 	var count=0
@@ -269,7 +318,7 @@ func cue(key:String,at:Vector3,gain:float=1.,pitch:float=1.):
 			best=v
 			least=-1.
 			continue
-		if v.key==key:
+		if v.key==tag:
 			count+=1
 			if oldest==null or v.start<oldest.start:oldest=v
 		if least<0.:continue
@@ -280,24 +329,26 @@ func cue(key:String,at:Vector3,gain:float=1.,pitch:float=1.):
 	if count>=CAP.get(key,3):best=oldest
 	elif least>weight*attenuation*4.:return
 	if best==null:return
-	due[key]=clock+GAPS.get(key,.046)
+	due[tag]=clock+minf(GAPS.get(key,.046),.2 if boss else 99.)
 	var p=best.node
 	p.stop()
 	var source=key
 	if key=="passerby":source="indoor" if indoor>.37 else "step"
 	p.stream=_take(source)
-	p.bus="Chaos city" if street else ("Chaos interior" if indoor>.36 else "Chaos world")
+	p.bus="Chaos roar" if boss else "Chaos city" if street else ("Chaos interior" if indoor>.36 else "Chaos world")
+	p.max_db=6. if boss else 0.
 	p.global_position=at
 	p.pitch_scale=clampf(pitch*rng.randf_range(.961,1.04),.55,1.7)
-	best.key=key
-	best.level=gain*LEVEL.get(key,1.)*.84
+	best.key=tag
+	best.level=gain*(1.75*FOE.get(key,1.) if boss else LEVEL.get(key,1.)*.84)
 	best.radius=radius
 	best.start=clock
 	best.priority=weight
 	best.range_gain=attenuation
 	p.volume_db=_db(best.level*attenuation)
 	p.play()
-	if heavy:duck=maxf(duck,minf(1.,gain*attenuation*1.45))
+	if boss:duck=maxf(duck,minf(1.35,gain*attenuation*1.5))
+	elif heavy:duck=maxf(duck,minf(1.,gain*attenuation*1.45))
 	elif key=="punch" or key=="grapple":duck=maxf(duck,.44*gain*attenuation)
 
 func _bed(key:String,target:float,pitch:float,dt:float,rate:float=4.):
@@ -363,6 +414,7 @@ func tick(g,dt:float,pace:=1.):
 	indoor=lerpf(indoor,clampf(g.room_lamp.light_energy/1.5,0.,1.),blend)
 	quiet=lerpf(quiet,1. if paused else (.58 if g.wheel else 0.),blend)
 	duck=move_toward(duck,0.,dt*1.65)
+	_film(g.wanted.doom,paused,dt)
 	var sunk=1. if g.sea.lens_under else 0.
 	# A gentler possession filter keeps the snap of a nearby hand strike audible.
 	space_filter.cutoff_hz=lerpf(19500.,1550.,maxf(maxf(quiet,.9*sunk),.39 if m.host else (.66 if m.warp>0 else 0.)))

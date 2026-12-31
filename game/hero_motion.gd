@@ -20,6 +20,7 @@ var stunt:=[]              # [clip, frame] laid over everything else
 var stunt_w:=0.
 var flip:=0.               # turns the whole body backward about the hips
 var gait:=0.               # 0..1 through a stride, left foot forward at 0
+var _run_phase:=0.         # the basic run spans several strides
 var heading:=0.            # where the legs point, away from where the chest points
 var stride_rate:=0.
 var airtime:=0.
@@ -34,8 +35,7 @@ var _retreat:=0.           # 1 while running backwards
 var _fall_speed:=0.
 var _level:=HIP
 
-## The everyday run. The captured one kicks its heels up and pumps its arms, so it is calmed
-## a little here: lower heels and quieter arms, over a springy step. The sprint keeps it all.
+## Soften the jog's heel lift and arm swing. The run and sprint keep the captured motion.
 func _unhurried(dt:float,w:float):
 	_level=lerpf(_level,hip.y,1.-exp(-dt*3.))
 	if w<.002:return
@@ -154,14 +154,18 @@ func tick(dt:float,velocity:Vector3,grounded:bool):
 		else:w=1. if i==GAITS.size()-1 else clampf((upper-quick)/(upper-paces[i]),0.,1.)
 		_want(GAITS[i],w*moving,k)
 		pace+=_weights[GAITS[i]]*paces[i]
-		cycle+=_weights[GAITS[i]]*Moves.CLIPS[GAITS[i]][1]/Moves.RATE
+		var clip:Array=Moves.CLIPS[GAITS[i]]
+		var duration:float=clip[1]/Moves.RATE
+		if GAITS[i]=="run":duration=Moves.RUN_STRIDE_METRES/paces[i]
+		cycle+=_weights[GAITS[i]]*duration
 	var total:=0.
 	for g in GAITS:total+=_weights[g]
 	_want("idle",1.-moving,k)
 	if total>.01:
 		stride_rate=clampf(speed/maxf(.5,pace/total),.55,1.5)/maxf(.3,cycle/total)
 		stride_rate/=lerpf(1.,SHORT+.1,_retreat) # shorter steps come quicker
-		gait=fposmod(gait+dt*stride_rate*_back,1.)
+		_run_phase=fposmod(_run_phase+dt*stride_rate*_back, float(Moves.RUN_STRIDES))
+		gait=fposmod(_run_phase,1.)
 	_retreat=lerpf(_retreat,moving if _back<0. else 0.,k)
 	# in the air
 	if grounded:
@@ -179,8 +183,9 @@ func tick(dt:float,velocity:Vector3,grounded:bool):
 	_loop("idle",_weights.idle*ground)
 	for g in GAITS:
 		var c:Array=Moves.CLIPS[g]
-		_add(g,fposmod(gait*c[1]+c[3],c[1]),_weights[g]*ground)
-	_unhurried(dt,(_weights.jog+_weights.run)*ground)
+		var phase:=_run_phase/float(Moves.RUN_STRIDES) if g=="run" else gait
+		_add(g,fposmod(phase*c[1]+c[3],c[1]),_weights[g]*ground)
+	_unhurried(dt,_weights.jog*ground)
 	_backpedal(_retreat*ground)
 	if _weights.air>.002:
 		var falling:=smoothstep(.22,.5,airtime)

@@ -32,12 +32,15 @@ const PAINT=["e8e8e6","16171a","9aa0a6","5d646c","24344f","6e1f22","c9c1b0","2f4
 # street and indoor items that can be lifted, thrown and dissolved
 const LIFTABLE=["bench","bin","hydrant","recycle","ubox","hotdog","terrace","dumpster","crate","carton","cone","barrier","cans","can","planter","lamp","maple","stop","street","jersey","ac1","ac2","ac3","ac4",
 	"armchair","barber","bed","bookcase","chair","clothes","dchair","dchair2","desk","drawer","dtable","exec","gbed","grocery","balls","rackgym","weights","benches","hospital","mcoffee","night","ochair","plant","rack","recliner","schair","shelf","sofa","sofa3","stool","tv","wshelf","wtable","cask","mcabinet","monitor","till","printer","goods"]
-const CROWD=[52,78,104,122]
+const CROWD=[66,104,150,184]
 const INDOOR=[48,90,150,180]
 const PATROL:=15   # 5 cruisers, 2 vans, 4 trucks, 2 tanks, and room for wrecks
 const FIGHTERS:=28 # officers and soldiers, off the street until the wanted system calls them
-const TRAFFIC=[20,28,36,42]
-const PARKED=[24,44,64,84]
+const TRAFFIC=[24,35,47,56]
+const PARKED=[28,54,80,108]
+const DECK_CARS:=Vector2(250.,770.) # stretch of the bridge road where cars for the bridge turn up
+const SPECK:=80. # someone this far off is a few pixels tall and may turn up in plain sight
+const DECK_WALK:=Vector2(302.,718.)
 
 class Citizen extends Node3D:
 	var kind:String
@@ -244,6 +247,7 @@ var _impacted:Array[Citizen]=[]
 var _view:Camera3D
 var _seat_kinds:Dictionary={}
 var _home:=Vector3.INF
+var _lamps:=[]          # [spot in front, red glow behind] for the nearest cars
 var dusk:=0.
 
 func set_view(cam:Camera3D):
@@ -319,7 +323,7 @@ func build(city:Node3D):
 			for axis in [Vector3.RIGHT,Vector3.BACK]:
 				for side in [-1.,1.]:
 					for k in 5:
-						if _rng.randf()<.42:lots.append([Vector3(x*60.,0,z*60.)+axis*(17.2+k*6.2)+axis.cross(Vector3.UP)*side*5.93,axis*side])
+						if _rng.randf()<.54:lots.append([Vector3(x*60.,0,z*60.)+axis*(17.2+k*6.2)+axis.cross(Vector3.UP)*side*5.93,axis*side])
 	# nearest the start first, so lower settings thin out the far kerbs
 	lots.sort_custom(func(p,q):return p[0].length_squared()<q[0].length_squared())
 	for i in mini(PARKED[3],lots.size()):
@@ -478,6 +482,7 @@ func _resize():
 		var a:=cars[i]
 		if _busy(a) or a.war:continue
 		var on:bool=i<TRAFFIC[quality] if not a.parked else i-TRAFFIC[3]<PARKED[quality]
+		if a.parked and _car_spawn_closed(a.position):on=false
 		if on and not a.visible and not a.parked:on=_spawn_car(a,false)
 		a.visible=on
 		_walkspace.vehicle(a)
@@ -485,6 +490,8 @@ func _resize():
 # ---- animation ----
 
 func _play(a:Citizen,name_:String,blend:=.22):
+	if name_=="run" and not a.guard and a.mode!=3:
+		name_="injured_run" if a.strength<=1. and not a.out else "civilian_run"
 	if a.clip==name_:return
 	a.was=a.frames[0]+int(a.frame)
 	a.fade=1.
@@ -495,6 +502,7 @@ func _play(a:Citizen,name_:String,blend:=.22):
 	a.frames=a.table[name_]
 	# keep step when changing gait; otherwise start anywhere, so no two people move in unison
 	a.frame=(keep if moving and a.frames[2]>0. else _rng.randf())*a.frames[1]
+	a.past_frame=a.frame
 
 func _animate(a:Citizen,dt:float):
 	var rate:=1.
@@ -502,6 +510,7 @@ func _animate(a:Citizen,dt:float):
 	var foot_before:bool=a.frame<a.frames[1]*.5
 	a.frame=fposmod(a.frame+dt*Moves.FPS*rate,a.frames[1])
 	if a.frames[2]>0. and a.speed>.5 and not a.free_fall and foot_before!=(a.frame<a.frames[1]*.5):
+		if a.position.y<-.9:_city.prints.step(a.position,a.heading,1. if foot_before else -1.,.29*a.size)
 		if a.order=="possess":
 			_city.queue_sound("indoor" if a.lit>.3 else "step",a.position,.44,.9)
 		elif a.position.distance_squared_to(_player)<81.:
@@ -530,6 +539,7 @@ func draw(cam:Camera3D,fresh:=true):
 	var q:float=[.6,.8,1.,1.25][quality]*(.86 if fight_lod else 1.)
 	var contact:=0
 	var beam:=0
+	var near:=[]
 	if squad:squad.open()
 	if fresh:
 		_drawn+=1
@@ -603,10 +613,13 @@ func draw(cam:Camera3D,fresh:=true):
 		if d<60. and not a.free_fall:
 			_contacts.set_instance_transform(contact,Transform3D(Basis(Vector3.UP,turn).scaled_local(Vector3(AUTOS[_autos[a.look]][0]*1.7,1.,a.length*1.3)),foot+Vector3.UP*.02))
 			contact+=1
-		if dusk>.25 and not a.parked and a.wear<.6 and not a.free_fall and a.basis.y.y>.8 and d<130. and beam<_beams.instance_count:
+		var shining:bool=dusk>.25 and not a.parked and a.wear<.6 and not a.free_fall and a.basis.y.y>.8
+		if shining and d<46.:near.append([d,foot,a])
+		if shining and d<130. and beam<_beams.instance_count:
 			_beams.set_instance_transform(beam,Transform3D(Basis(Vector3.UP,turn).scaled_local(Vector3(4.6,1.,11.)),foot+a.heading*(a.length*.5+4.6)+Vector3.UP*.028))
 			beam+=1
 	if squad:squad.close()
+	_shine(near)
 	_contacts.visible_instance_count=contact
 	_beams.visible_instance_count=beam
 	for list in all:
@@ -618,11 +631,47 @@ func draw(cam:Camera3D,fresh:=true):
 				b[0].visible_instance_count=0
 	for m in _car_looks:m.set_shader_parameter("clock",_clock)
 
+## The nearest cars on the road really light what is in front of them, and glow red behind.
+func _shine(near:Array):
+	near.sort_custom(func(a,b):return a[0]<b[0])
+	for i in _lamps.size():
+		var on:bool=i<near.size() and i<[0,2,4,6][quality]
+		for l in _lamps[i]:l.visible=on
+		if !on:continue
+		var car=near[i][2]
+		var fade:float=dusk*(1.-smoothstep(28.,46.,near[i][0]))
+		var ahead:Vector3=car.heading*car.length*.5
+		var front:SpotLight3D=_lamps[i][0]
+		front.look_at_from_position(near[i][1]+ahead*1.02+Vector3.UP*.72,near[i][1]+ahead+car.heading*9.+Vector3.UP*.1)
+		front.light_energy=5.*fade
+		var back:OmniLight3D=_lamps[i][1]
+		back.position=near[i][1]-ahead*1.38+Vector3.UP*.6
+		back.light_energy=(.45+1.6*clampf(car.brake,0.,1.))*fade
+
+func _build_lamps():
+	for i in 6:
+		var front:=SpotLight3D.new()
+		front.spot_range=20.
+		front.spot_angle=34.
+		front.spot_attenuation=1.1
+		front.spot_angle_attenuation=1.6
+		front.light_color=Color(1.,.9,.74)
+		var back:=OmniLight3D.new()
+		back.omni_range=3.6
+		back.light_color=Color(1.,.1,.05)
+		for l:Light3D in [front,back]:
+			l.visible=false
+			l.light_volumetric_fog_energy=0.
+			l.light_specular=.4
+			add_child(l)
+		_lamps.append([front,back])
+
 func set_dusk(v:float):
 	dusk=v
 	for m in _car_looks:m.set_shader_parameter("dusk",v)
 
 func _build_contacts():
+	_build_lamps()
 	# Soft contact darkening keeps soles and tyres on the ground where no direct sun reaches.
 	for k in 2:
 		var falloff:=Gradient.new()
@@ -638,7 +687,7 @@ func _build_contacts():
 		var material:=StandardMaterial3D.new()
 		material.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED
 		material.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA
-		material.albedo_color=Color("0b0b12") if k==0 else Color(1.,.86,.62,.42)
+		material.albedo_color=Color("0b0b12") if k==0 else Color(1.,.86,.62,.2)
 		material.albedo_texture=texture
 		if k==1:material.blend_mode=BaseMaterial3D.BLEND_MODE_ADD
 		var plane:=PlaneMesh.new()
@@ -693,11 +742,51 @@ func _reset(a:Citizen):
 	a.reform=1.
 	a.lit=0.
 
-func _spawn_ped(a:Citizen,initial:bool)->bool:
+## How much of the bridge the player can take in: 0 from the middle of town, 1 on it.
+func _bridge_near(from:float)->float:
+	return 1.-smoothstep(40.,from,Vector2(maxf(absf(_player.x-510.)-198.,0.),_player.z).length())
+
+func _on_bridge(a:Citizen,span:Vector2)->bool:
+	return a.position.x>span.x and a.position.x<span.y and absf(a.position.z)<12.
+
+## Nobody sees something turn up there: too far to be drawn, outside the picture, or behind a building.
+func _out_of_sight(p:Vector3,radius:float,reach:float)->bool:
+	if not is_instance_valid(_view):return true
+	var eye:=_view.global_position
+	if p.distance_squared_to(eye)>reach*reach or not _in_view(p,radius):return true
+	var side:=(p-eye).cross(Vector3.UP).normalized()*radius
+	for to:Vector3 in [p+side,p-side,p+Vector3.UP*.8]:
+		if _city._ray(eye,to).is_empty():return false
+	return true
+
+## Sends people and cars that nobody sees over to the bridge as the player gets near it, and back to the streets later.
+func _fill_bridge():
+	for list in [people,cars]:
+		var walk:bool=list==people
+		if not walk and _city.burnt:continue
+		var span:=DECK_WALK if walk else DECK_CARS
+		var room:int=(CROWD if walk else TRAFFIC)[quality]
+		var want:=roundi(room*(.36 if walk else .75)*_bridge_near(200. if walk else 330.))
+		if want==0:continue
+		var pick:Citizen=null # the one furthest from the player, one a call
+		var far:=0.
+		for a:Citizen in list:
+			if a.pooled or a.guard or a.parked or a.war or a.slot>=room or a.order!="":continue
+			if a.visible and _on_bridge(a,span):
+				want-=1
+				continue
+			var d:=a.position.distance_squared_to(_player) if a.visible else 1e9
+			if d>far and not _busy(a) and not _watched(a):
+				far=d
+				pick=a
+		if want>0 and pick and (_spawn_ped(pick,false,true) if walk else _spawn_car(pick,false,false,true)):pick.visible=true
+
+func _spawn_ped(a:Citizen,initial:bool,bridge:=false)->bool:
+	if not bridge and _in_ruins(_player):return false
 	if not initial and (_busy(a) or _watched(a)):return false
 	var base:=_flat(_player)
-	var rmax:=94. if initial else 118.
-	var rmin:=19. if initial else 70.
+	var rmax:=94. if initial else 104.
+	var rmin:=19. if initial else 40. # out of sight is enough
 	var found:=false
 	for trial in 36:
 		var d:Vector3=LANES[_rng.randi_range(0,3)]
@@ -705,9 +794,15 @@ func _spawn_ped(a:Citizen,initial:bool)->bool:
 		var lane:=clampf(roundf((base.dot(side)+_rng.randf_range(-rmax,rmax))/60.)*60.,_span(side).x-_span(side).y+12.,_span(side).x+_span(side).y-12.)
 		var along:=clampf(base.dot(d)+_rng.randf_range(-rmax,rmax),_span(d).x-_span(d).y+5.,_span(d).x+_span(d).y-5.)
 		var p:=d*along+side*(lane+_rng.randf_range(8.58,9.63)*(-1 if _rng.randf()<.5 else 1))
-		if p.distance_to(base)<rmin:continue
-		if not initial and _in_view(p+Vector3.UP,1.5):continue
-		if _city.building_at(p.x,p.z,.38):continue
+		if bridge:
+			d=Vector3.RIGHT*signf(_rng.randf()-.5)
+			p=Vector3(_rng.randf_range(DECK_WALK.x,DECK_WALK.y),0.,_rng.randf_range(8.5,10.4)*signf(_rng.randf()-.5))
+			p.y=_city.street_y(p.x,p.z)
+			if p.distance_squared_to(_player)>240.*240. or not _out_of_sight(p+Vector3.UP,1.5,SPECK):continue
+		else:
+			if p.distance_to(base)<rmin:continue
+			if not initial and (p.distance_to(base)>rmax or not _out_of_sight(p+Vector3.UP,1.2,SPECK)):continue
+		if _in_ruins(p) or _city.building_at(p.x,p.z,.38):continue
 		if _walkspace.sweep(p,Vector3.ZERO,a.radius+.05)!=Vector3.ZERO:continue
 		var clear:=true
 		for other in people:
@@ -742,7 +837,12 @@ func _spawn_ped(a:Citizen,initial:bool)->bool:
 	a.fade=0.
 	return true
 
-func _spawn_car(a:Citizen,initial:bool,respond:bool=false)->bool:
+func _car_spawn_closed(p:Vector3)->bool:
+	return _in_ruins(p) or (_city.burnt and _city.on_deck(p.x,p.z))
+
+func _spawn_car(a:Citizen,initial:bool,respond:bool=false,bridge:=false)->bool:
+	if bridge and _city.burnt:return false
+	if not bridge and _in_ruins(_alarm_point if respond else _player):return false
 	if not initial and (_busy(a) or _watched(a)):return false
 	if not initial and _hero and a.visible and not a.broken and a.position.distance_squared_to(_hero.position)<49.:return false
 	var base:=_flat(_alarm_point if respond else _player)
@@ -756,10 +856,16 @@ func _spawn_car(a:Citizen,initial:bool,respond:bool=false)->bool:
 		var along:=_rng.randf_range(-118.,110.) if initial else -_rng.randf_range(95.,140.)
 		if respond:along=-_rng.randf_range(57.,79.)
 		var length:=base.dot(d)+along
+		if bridge:
+			d=Vector3.RIGHT*signf(_rng.randf()-.5)
+			lane=d.cross(Vector3.UP)
+			rail=0.
+			length=_rng.randf_range(DECK_CARS.x,DECK_CARS.y)*d.x
 		var p:=d*length+lane*(rail+LANE+a.berth())
 		p.y=_city.street_y(p.x,p.z) # the bridge deck is far above the streets
 		if absf(length-_span(d).x)>_span(d).y-22. and not (absf(d.x)>.5 and _city.on_deck(p.x,p.z)):continue
-		if not initial and (_in_view(p+Vector3.UP*a.height,a.length*.5+1.) or p.distance_squared_to(_player)<24.*24.):continue
+		if _car_spawn_closed(p) or bridge and p.distance_squared_to(_player)>340.*340.:continue
+		if not initial and (not _out_of_sight(p+Vector3.UP*a.height,a.length*.5+1.,254.*[.6,.8,1.,1.25][quality]) or p.distance_squared_to(_player)<24.*24.):continue
 		if initial and cars.size()<4:
 			p=[Vector3(-3.4,0,-17),Vector3(3.4,0,-14),Vector3(23.,0,-3.4),Vector3(-19.,0,3.4)][cars.size()]
 			p.y=_city.street_y(p.x,p.z)
@@ -787,7 +893,7 @@ func _spawn_car(a:Citizen,initial:bool,respond:bool=false)->bool:
 			chosen=p
 			direction=d
 		if clearance>150.:break
-	if best<0. or (not initial and best<64.):return false
+	if best<0. or (not initial and best<64.) or _car_spawn_closed(chosen):return false
 	_reset(a)
 	a.position=chosen
 	a.heading=direction
@@ -821,12 +927,16 @@ func _scatter_parked():
 		var pos:=a.start
 		pos.x+=roundf((_player.x-pos.x)/REPEAT)*REPEAT
 		pos.z+=roundf((_player.z-pos.z)/REPEAT)*REPEAT
+		if _car_spawn_closed(pos):
+			# The repeating parking layout must not move a live car onto a ruined kerb.
+			if a.visible and _car_spawn_closed(a.position):_retire_ruins(a)
+			continue
 		if pos!=a.start:
 			if a.sinking and a.position.distance_squared_to(_player)<10000.:continue
 			if _watched(a) or _in_view(pos+Vector3.UP,a.length*.5+1.):continue
 			if _hero and (pos.distance_squared_to(_hero.position)<49. or a.position.distance_squared_to(_hero.position)<49.):continue
 			a.start=pos
-			if a.sinking:a.visible=a.slot-TRAFFIC[3]<PARKED[quality]
+			a.visible=a.slot-TRAFFIC[3]<PARKED[quality]
 			_reset(a)
 			_mend(a)
 			a.position=pos
@@ -969,6 +1079,7 @@ func _fill_spots(initial:=false,fresh:Object=null):
 	var open:=[]
 	var candidates:Array=fresh.spots if fresh else _spots
 	for s in candidates:
+		if _in_ruins(s.pos):continue
 		if s.get("taken") or s.get("available",0.)>_clock:continue
 		var d:float=s.pos.distance_to(_player)
 		if not fresh and (d>limit or d>(46. if s.has("floor") else 80.)):continue
@@ -1069,7 +1180,7 @@ func _drive_plan(part:=-1):
 	if part<=0:
 		_walkers.clear()
 		for w in people:
-			if not w.visible or w.broken or w.position.y>=2.7 or w.free_fall:continue
+			if not w.visible or w.broken or w.free_fall or w.position.y>=2.7 and w.position.y-_city.street_y(w.position.x,w.position.z)>=2.7:continue
 			var cell:=Vector2i(floori(w.position.x*.1),floori(w.position.z*.1))
 			if not _walkers.has(cell):_walkers[cell]=[]
 			_walkers[cell].append(w)
@@ -1264,9 +1375,9 @@ func _plan_car(a:Citizen,live:Array[Citizen]):
 		a.wanted_speed=-1.4
 		return
 	# still stuck, and nobody is looking: it turns up somewhere else
-	if a.held>12. and a.blocker and _spawn_car(a,false):return
+	if a.held>12. and a.blocker and not _returning(a) and _spawn_car(a,false):return
 	if not straight:
-		want=5.2
+		want=4.3 if a.arc.sweep==PI else 5.2
 		gap=minf(gap,_arc_gap(a))
 		a.wanted_speed=clampf(minf(want,sqrt(maxf(0.,gap)*13.8)),0.,want)
 		return
@@ -1334,10 +1445,10 @@ func _back_free(a:Citizen)->bool:
 # Look along the rest of the turn and a little way into the next street.
 func _arc_gap(a:Citizen)->float:
 	var c:=a.arc
-	var remain:float=(1.-c.t)*c.k*PI*.5
+	var remain:float=(1.-c.t)*c.k*c.sweep
 	for i in range(1,8):
 		var along:=i*.9
-		var ang:float=c.t*PI*.5+minf(along,remain)/c.k
+		var ang:float=c.t*c.sweep+minf(along,remain)/c.k
 		var dir:Vector3=c.d*cos(ang)+c.r*sin(ang)
 		var dest:Vector3=c.o+(c.d*sin(ang)-c.r*cos(ang))*c.k+dir*maxf(0.,along-remain)
 		for o in a.close:
@@ -1375,10 +1486,10 @@ func _hero_braking_gap(a:Citizen)->float:
 			return ahead-a.length*.5-_hero_radius-.78
 	elif to.length_squared()<100.:
 		var c:=a.arc
-		var remain:float=(1.-c.t)*c.k*PI*.5
+		var remain:float=(1.-c.t)*c.k*c.sweep
 		for i in range(1,10):
 			var along:=minf(remain,i*.46)
-			var ang:float=c.t*PI*.5+along/c.k
+			var ang:float=c.t*c.sweep+along/c.k
 			var dir:Vector3=c.d*cos(ang)+c.r*sin(ang)
 			var dest:Vector3=c.o+(c.d*sin(ang)-c.r*cos(ang))*c.k
 			if _edge_gap(a,_hero.position-dest,dir)<_hero_radius:return along-.8
@@ -1427,21 +1538,70 @@ func _yield_to_walker(a:Citizen,pos:Vector3,d:Vector3)->bool:
 		return true
 	return false
 
+# After the strike, let traffic already leaving finish crossing. Drivers
+# approaching from the surviving island turn just beyond its last junction.
+func _returning(a:Citizen)->bool:
+	if not _city.burnt or a.moved or a.broken:return false
+	if not a.arc.is_empty():return a.arc.sweep==PI
+	return a.heading==Vector3.LEFT and a.position.x<=_city.ISLE.position.x and _city.on_deck(a.position.x,a.position.z)
+
+func _return_lane_clear(a:Citizen)->bool:
+	for o in cars:
+		if o==a or not o.visible or o.broken or o.free_fall:continue
+		var dx:=o.position.x-a.position.x
+		var room:=(a.length+o.length)*.5+1.2
+		if dx>room or dx< -room-3.5-maxf(0.,o.speed*1.35) or absf(o.position.z)>7.:continue
+		# Yield to through traffic and let the driver in front swing clear first.
+		if o.moved or o.heading.x>0. or not o.arc.is_empty() or (dx<0. and dx> -room-3.5):return false
+	return true
+
+func _prepare_return(a:Citizen,dt:float):
+	a.turn_at=1e9
+	a.swing=a.berth()
+	# A car right at the ruined end needs space to swing its nose around.
+	var margin:float=a.position.x-_city.HOME.end.x-4.-a.length*.5
+	# Leave enough room for the driver ahead to back up as well. Otherwise
+	# a tight queue can pin the first car against the ruined shoreline.
+	for o in a.close:
+		if o.heading!=Vector3.LEFT or not o.visible or not _returning(o):continue
+		var ahead:=a.position.x-o.position.x
+		if ahead>0.:margin=minf(margin,ahead-(a.length+o.length)*.5-5.)
+	if margin<0.:
+		a.speed=minf(0.,a.speed)
+		a.wanted_speed=-2.4 if _back_free(a) else 0.
+		return
+	a.wanted_speed=clampf(a.wanted_speed,0.,4.3)
+	a.speed=clampf(a.speed,0.,maxf(4.3,sqrt(4.3*4.3+28.*margin)))
+	if a.speed>4.3 or a.position.z> -1.5:return
+	if not _return_lane_clear(a):
+		a.wanted_speed=0.
+		a.speed=minf(a.speed,margin/maxf(dt,.001))
+		return
+	var radius:=(LANE+a.berth()-a.position.z)*.5
+	a.arc={d=Vector3.LEFT,r=Vector3.BACK,t=0.,k=radius,o=a.position+Vector3.BACK*radius,sweep=PI}
+	a.held=0.
+
+func _follow_deck(a:Citizen):
+	var x:=a.position.x
+	a.position.y=_city.street_y(x,a.position.z)
+	a.rotation.x=atan((_city.deck_y(x+1.)-_city.deck_y(x-1.))*.5*a.heading.x)
+
 func _traffic(a:Citizen,dt:float):
 	a.mode=1. if a.police and _alarm>0. else 0.
 	if a.moved:
 		a.speed=0.
 		_walkspace.vehicle(a)
 		return
+	if a.arc.is_empty() and _returning(a):_prepare_return(a,dt)
 	var slowing:=a.wanted_speed<a.speed-.3
 	a.brake=move_toward(a.brake,1. if slowing or a.speed<.32 else 0.,dt*6.)
 	a.speed=move_toward(a.speed,a.wanted_speed,dt*(15. if slowing and a.speed>.3 else 3.45))
 	if not a.arc.is_empty():
-		# a turn: a quarter circle from one lane into the next
+		# A quarter circle at junctions, a half circle on the closed bridge.
 		a.speed=maxf(0.,a.speed)
 		var c:=a.arc
-		var step:=minf(1.,c.t+a.speed*dt/(c.k*PI*.5))
-		var ang:=step*PI*.5
+		var step:=minf(1.,c.t+a.speed*dt/(c.k*c.sweep))
+		var ang:float=step*c.sweep
 		var dir:Vector3=(c.d*cos(ang)+c.r*sin(ang)).normalized()
 		var dest:Vector3=c.o+(c.d*sin(ang)-c.r*cos(ang))*c.k
 		if _yield_to_walker(a,dest,dir):return
@@ -1450,9 +1610,10 @@ func _traffic(a:Citizen,dt:float):
 		a.heading=dir
 		a.position=dest
 		a.rotation.y=_yaw(a.heading)
+		if c.sweep==PI:_follow_deck(a)
 		_walkspace.vehicle(a)
 		if c.t>=1.:
-			a.heading=c.r
+			a.heading=-c.d if c.sweep==PI else c.r
 			a.arc={}
 			a.turn_at=1e9
 		return
@@ -1481,8 +1642,7 @@ func _traffic(a:Citizen,dt:float):
 	a.position=dest
 	if dest.x>300. and dest.x<720. and absf(a.heading.x)>.5:
 		# over the bridge
-		a.position.y=_city.street_y(dest.x,dest.z)
-		a.rotation.x=atan((_city.deck_y(dest.x+1.)-_city.deck_y(dest.x-1.))*.5*a.heading.x)
+		_follow_deck(a)
 	_walkspace.vehicle(a)
 	if a.turn_at<900. and next<8.85 and next>7.5:
 		var r:=rail
@@ -1490,7 +1650,7 @@ func _traffic(a:Citizen,dt:float):
 		if _turns_left(a):
 			r=-r
 			wide=12.2
-		a.arc={d=a.heading,r=r,t=0.,k=wide,o=a.position+r*wide}
+		a.arc={d=a.heading,r=r,t=0.,k=wide,o=a.position+r*wide,sweep=PI*.5}
 	if _city.inland(a.position.x,a.position.z)<-3. and not _city.on_deck(a.position.x,a.position.z) and not _spawn_car(a,false):
 		# In plain sight it cannot just vanish, so it goes into the bay.
 		_wrench(a)
@@ -1737,6 +1897,10 @@ func _walk(a:Citizen,dt:float):
 		var diff:=dx if use_x else dz
 		var distance_to_walk:=9.07-absf(diff)
 		var axis:=Vector3.RIGHT if use_x else Vector3.BACK
+		if _city.on_deck(a.position.x,a.position.z): # only the walkways along the bridge
+			diff=a.position.z
+			distance_to_walk=9.07-absf(diff)
+			axis=Vector3.BACK
 		if absf(distance_to_walk)<.22:
 			a.heading=axis.cross(Vector3.UP)*(-1. if _rng.randf()<.5 else 1.)
 			a.moved=false
@@ -1745,7 +1909,9 @@ func _walk(a:Citizen,dt:float):
 		var along:=a.position.dot(a.heading)
 		var crossing:=fposmod(-along,60.)
 		var land:Rect2=_city.home_of(a.position)
-		if along>land.get_center().dot(Vector2(a.heading.x,a.heading.z))+land.size.dot(Vector2(absf(a.heading.x),absf(a.heading.z)))*.5-4.:
+		var deck:bool=absf(a.heading.x)>.5 and _city.on_deck(a.position.x+a.heading.x*9.,a.position.z)
+		if deck:pass # over the bridge: no quay to turn at, no crossings
+		elif along>land.get_center().dot(Vector2(a.heading.x,a.heading.z))+land.size.dot(Vector2(absf(a.heading.x),absf(a.heading.z)))*.5-4.:
 			a.heading=-a.heading
 			a.turning=1.3
 		elif crossing>8.83 and crossing<9.5 and a.turning<=0.:
@@ -1830,7 +1996,9 @@ func _step(a:Citizen,delta:Vector3,forced:bool,clear_step:=0.):
 			if attempt==0:tangent=_bypass(a,_flat(hit.normal).normalized(),travel,0.)
 			continue
 		var to:=a.position+go
-		if _city.inland(to.x,to.z)<3. and not _city.on_deck(to.x,to.z):
+		# whoever was thrown down onto the beach walks about there, but not into the water
+		var ashore:bool=_city.inland(a.position.x,a.position.z)<0. and _city.Beach.sand(to.x,to.z)>minf(_city.SEA+.2,_city.Beach.sand(a.position.x,a.position.z))
+		if _city.inland(to.x,to.z)<3. and not _city.on_deck(to.x,to.z) and not ashore:
 			if attempt==0:tangent=travel.cross(Vector3.UP)
 			continue
 		var h:float=_city.floor_at(to+Vector3.UP*.62) if a.moved else _city.street_y(to.x,to.z)
@@ -2676,24 +2844,69 @@ func _check_footing(a:Citizen):
 	a.mode=3.
 	a.landing_y=below
 
+var _turn:=0
+var _turn_car:=0
+func _in_ruins(p:Vector3)->bool:
+	return _city.burnt and _city.HOME.has_point(Vector2(p.x,p.z))
+
+func _retire_ruins(a:Citizen):
+	if a.guard:
+		squad._dismiss(a)
+	elif a.war:
+		squad._garage(a)
+	elif a.kind=="person":
+		_retire(a)
+	else:
+		a.visible=false
+		_walkspace.forget(a)
+		_reset(a)
+		_mend(a)
+
+## The bomb leaves nobody and no car behind.
+func clear_ruins():
+	for a:Citizen in people+cars:
+		if not a.visible or not _in_ruins(a.position):continue
+		# The blast also consumes airborne vehicles, seated people and ragdolls.
+		if _busy(a):
+			_reset(a)
+			a.order=""
+		_retire_ruins(a)
+
 func _refresh():
-	for a in people:
-		if a.pooled or a.guard or _busy(a):continue
+	# only a few searches for a free place at a time: beside the water most of them find none
+	var tries:=0
+	for k in CROWD[3]:
+		if tries>=5:break
+		_turn=(_turn+1)%CROWD[3]
+		var a:=people[_turn]
+		if _busy(a):continue
 		if not a.visible:
 			if a.slot>=CROWD[quality]:continue
+			tries+=1
 			a.visible=_spawn_ped(a,false)
 			if not a.visible:continue
 		var d:=_flat(a.position-_player).length_squared()
-		if a.order=="" and (d>138.*138. or ((a.broken or a.out) and d>84.*84.)):_spawn_ped(a,false)
-	for a in cars:
-		if _busy(a) or a.parked or a.war:continue
+		if a.order=="" and (d>(250.*250. if _on_bridge(a,DECK_WALK) else 112.*112.) or ((a.broken or a.out) and d>84.*84.)) and not _watched(a):
+			tries+=1
+			_spawn_ped(a,false)
+	tries=0
+	for k in TRAFFIC[3]:
+		if tries>=3:break
+		_turn_car=(_turn_car+1)%TRAFFIC[3]
+		var a:=cars[_turn_car]
+		if _busy(a) or (a.visible and _returning(a)):continue
 		if not a.visible:
-			if a.slot<TRAFFIC[quality]:a.visible=_spawn_car(a,false)
+			if a.slot<TRAFFIC[quality]:
+				tries+=1
+				a.visible=_spawn_car(a,false)
 			continue
 		var d:=_flat(a.position-_player).length_squared()
-		if d>158.*158. or a.held>30. or ((a.broken or a.moved) and d>99.*99.):
+		if d>(350.*350. if _on_bridge(a,DECK_CARS) else 158.*158.) or a.held>30. or ((a.broken or a.moved) and d>99.*99.):
+			if _watched(a):continue
+			tries+=1
 			_spawn_car(a,false)
 			if strained:break # one at a time
+	if _player.x>0.:_fill_bridge()
 	_avoidance()
 	if _home.distance_squared_to(_flat(_player))>144.:
 		_home=_flat(_player)
@@ -2757,7 +2970,7 @@ func tick(dt:float,player:Vector3,combat:bool):
 		else:
 			# people further off think less often, in longer steps
 			var far:=a.position.distance_squared_to(player)
-			var every:=1 if far<(400. if strained else 900.) or a.order=="possess" or a.rig else (2 if far<3600. else 4)
+			var every:=1 if far<(400. if strained else 900.) or a.order=="possess" or a.rig else (2 if far<3600. else (4 if far<8100. else 6))
 			a.owed+=dt
 			if fight_lod and far>324. and !a.hostile and a.order=="" and !a.rig and !a.grappled:
 				every=2 if far<900. else (3 if far<3600. else 6)
@@ -2805,6 +3018,13 @@ func tick(dt:float,player:Vector3,combat:bool):
 		elif a.war and not a.moved:squad.drive(a,dt)
 		elif not a.parked or a.moved:_traffic(a,dt)
 	reactive.finish_airborne(airborne)
+	# Check after motion, before drawing. Even a long, throttled walking step
+	# cannot leave a new arrival in the ruins for a frame. Keep held objects.
+	if _city.burnt:
+		for a in people:
+			if a.visible and _in_ruins(a.position) and not _busy(a):_retire_ruins(a)
+		for a in cars:
+			if a.visible and _in_ruins(a.position) and not _busy(a):_retire_ruins(a)
 	for a in props:
 		if a.broken or not a.item or a.world_hold!=0:continue
 		if a.reform<1.:a.reform=minf(1.,a.reform+dt*3.2)

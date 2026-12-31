@@ -32,6 +32,7 @@ var _search_time:=0.
 var due:=0.
 var rng:=RandomNumberGenerator.new()
 var boss=preload("res://gravemaw.gd").new()
+var doom
 var finale:=-1.    # ten seconds of combat before the encounter
 var _guns:={}
 var _turret:=[]
@@ -74,7 +75,8 @@ func setup(main):
 	_officers=g.pop.people.filter(func(a):return a.guard)
 	_vehicles=g.pop.cars.filter(func(a):return a.war)
 	boss.setup(main)
-	tree_exiting.connect(func():boss.wrath.b=null) # the two hold each other
+	var hulk=boss
+	tree_exiting.connect(func():hulk.wrath.b=null) # the two hold each other
 	g.city.havoc.connect(earn)
 	g.pop.havoc.connect(earn)
 	for id in ["pistol","smg","rifle","law","missile"]:_guns[id]=g.pop._batch(load("res://assets/war/%s.res"%id),g.pop.FIGHTERS,_look("res://assets/war/%s_t.res"%id),true)
@@ -91,6 +93,10 @@ func _look(texture:String)->StandardMaterial3D:
 	return m
 
 func begin(battle:bool):
+	if battle and g.doom_selected and !doom:
+		doom=preload("res://doom.gd").new()
+		doom.setup(g)
+		boss=doom
 	if battle and units.is_empty():
 		for style in ["police","swat","swat","army","army"]:_hangar(style)
 	if battle and !boss.unit:boss._build()
@@ -274,6 +280,7 @@ func step(dt:float,here:Vector3):
 			shells.clear()
 			boss.arrive()
 	boss.tick(dt)
+	if doom and boss.on:return
 	if runes==0:return
 	g.pop._alarm=maxf(g.pop._alarm,1.)
 	due-=dt
@@ -335,6 +342,7 @@ func _muster(here:Vector3):
 		if sent and lifted:break
 
 func _send(kind:String,here:Vector3)->bool:
+	if g.pop._in_ruins(here):return false
 	var a=null
 	for c in g.pop.cars:
 		if c.war and !c.visible:
@@ -351,7 +359,7 @@ func _send(kind:String,here:Vector3)->bool:
 		var reach:Vector2=g.pop._span(side)
 		var line:float=clampf(roundf(here.dot(side)/60.)*60.,reach.x-reach.y+12.,reach.x+reach.y-12.)
 		var p:=d*(here.dot(d)-rng.randf_range(82.,138.))+side*line
-		if g.city.inland(p.x,p.z)<8.:continue
+		if g.city.inland(p.x,p.z)<8. or g.pop._car_spawn_closed(p):continue
 		p.y=g.city.street_y(p.x,p.z)
 		if g.pop._in_view(p+Vector3.UP*1.2,3.5) and p.distance_to(here)<120.:continue
 		var room:=true
@@ -444,7 +452,7 @@ func drive(a,dt:float):
 		_unload(a)
 
 func _unload(a):
-	if !CREW.has(a.model):return
+	if !CREW.has(a.model) or g.pop._in_ruins(a.position):return
 	g.sound.cue("metal",a.position,.3,1.5)
 	var crew:Array=CREW[a.model]
 	var right:Vector3=a.basis.x
@@ -459,6 +467,7 @@ func _unload(a):
 		for trial in 6:
 			var flank:=(1. if (i+trial)%2 else -1.)
 			var spot:Vector3=a.position+right*flank*(a.width*.5+.55+.4*int(trial/2.))-a.basis.z*(.7-i*.55)
+			if g.pop._in_ruins(spot):continue
 			if g.city.building_at(spot.x,spot.z,.4)==null and g.pop._walkspace.sweep(spot,Vector3.ZERO,.36)==Vector3.ZERO:
 				at=spot
 				break
@@ -470,6 +479,7 @@ func _unload(a):
 
 ## Puts an armed officer or soldier on the street.
 func enlist(p,at:Vector3,role:String,arm:String,strength:=2.):
+	if g.pop._in_ruins(at):return
 	g.pop._reset(p)
 	var look:Array=g.pop.ROLES[role]
 	g.pop._cast(p,look[rng.randi()%look.size()])

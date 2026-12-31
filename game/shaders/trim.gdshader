@@ -8,8 +8,11 @@ varying vec3 world;
 varying vec3 nrm;
 varying flat vec4 prm;
 varying vec3 tint;
+instance uniform float outage = 0.;
+varying flat float supply;
 void vertex() {
-	VERTEX = warp_city(VERTEX);
+	supply = step(.001,COLOR.a) * (1.-outage);
+	VERTEX = warp_city(round_edge(VERTEX, CUSTOM0.xyz, MODEL_MATRIX, .09));
 	world = VERTEX; nrm = NORMAL; prm = INSTANCE_CUSTOM; tint = COLOR.rgb;
 }
 void fragment() {
@@ -46,6 +49,8 @@ void fragment() {
 	} else { metal = .25; rough = .48; }
 	if (prm.y < .5 || prm.y > 2.5 && n.y > -.6) em += col * indoor(bent, prm.z);
 	if (prm.y < .5 || prm.y > 2.5) soak(world, n, bent, col, rough);
+	wear_edge(on_edge(nrm), col, rough);
+	em *= supply;
 	gild(world,nrm,col,em,rough,metal,true,world);
 	ALBEDO = col;
 	ROUGHNESS = rough;

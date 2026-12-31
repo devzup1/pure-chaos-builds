@@ -20,6 +20,7 @@ namespace PureChaos
                 foreach (string raw in File.ReadLines(Path.Combine(directory, "Read me.txt")))
                 {
                     string line = raw.Trim();
+                    if (line == "EQUIPPING SPELLS") break;
                     if (line.StartsWith(prefix, StringComparison.Ordinal))
                     {
                         if (found) break;
@@ -37,14 +38,51 @@ namespace PureChaos
             return notes.ToString();
         }
 
-        internal ChangelogPage(float scale, string version, string notes, Action close, EventHandler play)
+        private readonly Panel body;
+        internal ChangelogPage(float scale, string version, string notes, Action close, EventHandler play, bool updated = true)
             : base(scale, "Changelog", close)
         {
-            var status = TextAt(this, "Updated to " + version, 716, 17, 292, 54, 19, Gold);
+            var status = TextAt(this, (updated ? "Updated to " : "Installed ") + version, 716, 17, 292, 54, 19, Gold);
             status.TextAlign = ContentAlignment.MiddleRight;
-            TextAt(this, "What's new in Pure Chaos", 48, 95, 940, 46, 25, Ivory);
-            var body = new Panel { Bounds = Rect(48, 155, 944, 334), AutoScroll = true, AccessibleName = "Release notes" };
+            var title = TextAt(this, "Pure Chaos " + version, 48, 95, 675, 46, 25, Ivory);
+            var versions = new ComboBox {
+                Bounds = Rect(790, 103, 202, 36), DropDownStyle = ComboBoxStyle.DropDownList,
+                Font = new Font("Segoe UI", 18 * scale, GraphicsUnit.Pixel), AccessibleName = "Release version"
+            };
+            const string prefix = "WHAT CHANGED IN ";
+            versions.Items.Add(version);
+            try
+            {
+                foreach (string line in File.ReadLines(Path.Combine(Program.Root, "Read me.txt")))
+                {
+                    if (!line.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                    string item = "v" + line.Substring(prefix.Length).Trim();
+                    if (!versions.Items.Contains(item)) versions.Items.Add(item);
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            versions.SelectedIndex = 0;
+            Controls.Add(versions);
+            body = new Panel { Bounds = Rect(48, 155, 944, 334), AutoScroll = true, AccessibleName = "Release notes" };
             Controls.Add(body);
+            ShowNotes(notes);
+            versions.SelectedIndexChanged += delegate {
+                string selected = (string)versions.SelectedItem;
+                title.Text = "Pure Chaos " + selected;
+                string text = selected == version ? notes : ReadNotes(Program.Root, selected);
+                ShowNotes(text.Length > 0 ? text : "Release notes are unavailable.");
+            };
+            var start = ButtonAt(this, "Play", 842, 523, 166, 42, 17);
+            Mark(start, true);
+            start.Click += play;
+        }
+
+        private void ShowNotes(string notes)
+        {
+            body.AutoScrollPosition = Point.Empty;
+            body.SuspendLayout();
+            while (body.Controls.Count > 0) body.Controls[0].Dispose();
             int y = 0;
             foreach (string line in notes.Split(new[] { Environment.NewLine }, StringSplitOptions.RemoveEmptyEntries))
             {
@@ -58,9 +96,7 @@ namespace PureChaos
                 mark.Top = y;
                 y += note.Height + Pixels(15);
             }
-            var start = ButtonAt(this, "Play", 842, 523, 166, 42, 17);
-            Mark(start, true);
-            start.Click += play;
+            body.ResumeLayout(true);
         }
     }
 }

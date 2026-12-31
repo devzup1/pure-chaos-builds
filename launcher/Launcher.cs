@@ -149,7 +149,9 @@ namespace PureChaos
             settings.Click += delegate { OpenPage(false); };
             controls.Click += delegate { OpenPage(true); };
             AddUpdateControls();
-            exit = AddButton("Exit", 770, 446, 154, 44, false);
+            var changelog = AddButton("Changelog", 711, 446, 128, 44, false);
+            changelog.Click += delegate { OpenChangelog(false); };
+            exit = AddButton("Exit", 849, 446, 75, 44, false);
             exit.Click += delegate { Close(); };
             AcceptButton = play;
             CancelButton = exit;
@@ -166,7 +168,7 @@ namespace PureChaos
             var button = new Button();
             button.Text = label;
             button.Bounds = new Rectangle(Pixels(x), Pixels(y), Pixels(width), Pixels(height));
-            button.Font = new Font("Georgia", (primary ? 25f : 21f) * scale, FontStyle.Regular, GraphicsUnit.Pixel);
+            button.Font = new Font("Georgia", (primary ? 25f : width < 154 ? 17f : 21f) * scale, FontStyle.Regular, GraphicsUnit.Pixel);
             button.Cursor = Cursors.Hand;
             button.FlatStyle = FlatStyle.Flat;
             button.UseVisualStyleBackColor = false;

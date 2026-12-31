@@ -8,5 +8,5 @@ void fragment() {
 	float air = COLOR.a * COLOR.a * edge * edge * edge * .13 * smoothstep(2.0, 9.0, length(VERTEX));
 	ALBEDO = vec3(1.0, .74, .42);
 	ALPHA = clamp(mix(air, 1.0, COLOR.r) * dusk, 0.0, 1.0);
-	ALBEDO *= mix(1.0, 7.0, COLOR.r);
+	ALBEDO *= mix(1.0, 11.0, COLOR.r);
 }

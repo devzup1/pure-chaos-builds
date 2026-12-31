@@ -81,7 +81,7 @@ static func bed(c) -> void:
 		rock.rings = 4
 		rock.radius = 1.
 		rock.height = 2.
-		st.append_from(rock,0,Transform3D(Basis.from_euler(Vector3(r.randf()*.6,r.randf()*TAU,r.randf()*.6)).scaled_local(Vector3(r.randf_range(.6,3.4),r.randf_range(.5,2.6),r.randf_range(.6,3.4))),Vector3(from.x,c.BED+.1,from.y)))
+		st.append_from(rock,0,Transform3D(Basis.from_euler(Vector3(r.randf()*.6,r.randf()*TAU,r.randf()*.6)).scaled_local(Vector3(r.randf_range(.6,3.4),r.randf_range(.5,2.6),r.randf_range(.6,3.4))),Vector3(from.x,City.Beach.sand(from.x,from.y)+.1,from.y)))
 	var node := MeshInstance3D.new()
 	node.name = "Bed"
 	node.mesh = st.commit()

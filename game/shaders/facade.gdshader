@@ -17,9 +17,13 @@ varying flat vec3 lens;
 varying flat vec4 prm;
 varying flat vec3 anchor;
 varying flat vec3 tint;
+instance uniform float outage = 0.;
+varying flat float supply;
 void vertex() {
+	supply = step(.001,COLOR.a) * (1.-outage);
 	vec3 size = max(vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz)), vec3(.0001));
 	mat3 undo = transpose(mat3(MODEL_MATRIX[0].xyz / size.x, MODEL_MATRIX[1].xyz / size.y, MODEL_MATRIX[2].xyz / size.z));
+	VERTEX = round_edge(VERTEX, CUSTOM0.xyz, MODEL_MATRIX, .22);
 	anchor = INSTANCE_CUSTOM.xyz;
 	local = undo * (VERTEX - MODEL_MATRIX[3].xyz);
 	rest = anchor + local;
@@ -183,6 +187,7 @@ void fragment() {
 			em = mix(em, share * mix(vec3(.02, .022, .025), vec3(1.0, .76, .5) * .28, dusk), blur);
 			bent = normalize(mix(bent, n, blur));
 		}
+		em *= supply;
 		if (chaos.w > .01) em += vec3(1.4, .017, .082) * chaos.w * (1.0 - smoothstep(.5, 4.0, abs(distance(position_now, chaos.xyz) - mod(TIME * 28.0, 78.0))));
 	}
 	if (title_burn){
@@ -208,6 +213,7 @@ void fragment() {
 		em = mix(em, vec3(dot(em, luma)), .22 * haze);
 	}
 	gild(position_now,nrm,col,em,rough,metal,true,rest);
+	wear_edge(on_edge(nrm), col, rough);
 	ALBEDO = col;
 	METALLIC = metal;
 	ROUGHNESS = rough;

@@ -4,6 +4,8 @@ const GOLD=Color(1.,.26,.058)
 const LILAC=Color(.6,.12,1.)
 var ball=SphereMesh.new()
 var dot=SphereMesh.new()
+var fine:=SphereMesh.new()
+var tube:=CylinderMesh.new()
 # A static quad per strip. Its four world-space corners travel in the four
 # columns of the instance transform. No mesh rebuilds while bolts are moving.
 var beams:=QuadMesh.new()
@@ -11,6 +13,7 @@ var _threads:=MultiMesh.new()
 var _ribbons:=MultiMesh.new()
 var _thread_count:=0
 var _ribbon_count:=0
+const Beach:=preload("res://beach.gd")
 var _noise:=ImageTexture.create_from_image(preload("res://assets/fx_noise.res"))
 const FX_LAYER:=1<<19 # the planar lens omits transparent effects
 const BOUNDS:=AABB(Vector3(-900,-60,-900),Vector3(2500,600,1800))
@@ -37,11 +40,24 @@ var puffs={}
 var clouds={}      # the smoke of falling buildings has a supply of its own
 var haze_look=ShaderMaterial.new()
 
+var cold:=false # his magic burns without flame or smoke of its own
+var fervor:=0. # how high the fire of her Awakening flares above its usual height
+var tremor:=0. # shakes the lens in smooth sways. Magic sets it; a building coming down does not
+var rattle:=0. # a hard, rapid shake on top of the sways, for the greatest blasts
 var around_hero:=false # a landing: dust leaves her in view, and pavement does not burn
 
 func _ready():
 	ball.radial_segments=32
 	ball.rings=16
+	fine.radial_segments=64
+	fine.rings=32
+	tube.top_radius=1.
+	tube.bottom_radius=1.
+	tube.height=1.
+	tube.radial_segments=40
+	tube.rings=40
+	tube.cap_top=false
+	tube.cap_bottom=false
 	dot.radial_segments=12
 	dot.rings=7
 	_batch(_threads,2304,false)
@@ -165,11 +181,11 @@ func light(pos:Vector3,intensity:float,reach:float,color=Color("ff143e")):
 func orb(key:String,pos:Vector3,radius:float,mode:int=0,tint:Color=CRIMSON,strength:float=1.,stretch:Vector3=Vector3.ONE):
 	if !auras.has(key):
 		var node=MeshInstance3D.new()
-		node.mesh=dot if mode==1 else ball
+		node.mesh=dot if mode==1 else fine if mode>=7 else ball
 		node.layers=FX_LAYER
 		node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var mat=ShaderMaterial.new()
-		mat.shader=preload("res://shaders/ripple.gdshader") if mode==6 else (preload("res://tempest.gdshader") if mode>=4 else preload("res://energy.gdshader"))
+		mat.shader=preload("res://doom_orb.gdshader") if mode>=7 else preload("res://shaders/ripple.gdshader") if mode==6 else (preload("res://tempest.gdshader") if mode>=4 else preload("res://energy.gdshader"))
 		mat.set_shader_parameter("seed",randf()*40.)
 		if mode!=6:mat.set_shader_parameter("noise_lut",_noise)
 		node.material_override=mat
@@ -185,11 +201,145 @@ func orb(key:String,pos:Vector3,radius:float,mode:int=0,tint:Color=CRIMSON,stren
 			return o
 	o.visible=true
 	o.position=pos
-	o.scale=stretch*maxf(.01,radius*2.)
+	o.scale=stretch*maxf(.01,radius*(2.64 if mode>=7 else 2.))
 	o.material_override.set_shader_parameter("mode",mode)
 	o.material_override.set_shader_parameter("power",strength)
 	o.material_override.set_shader_parameter("aura",tint)
 	return o
+
+## A smooth tube of energy between two points. flare 1 widens it from its source to where it strikes.
+func beam(key:String,a:Vector3,b:Vector3,radius:float,tint:Color,strength:=1.,flare:=0.):
+	if !auras.has(key):
+		var node:=MeshInstance3D.new()
+		node.mesh=tube
+		node.layers=FX_LAYER
+		node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.material_override=ShaderMaterial.new()
+		node.material_override.shader=preload("res://doom_beam.gdshader")
+		node.material_override.set_shader_parameter("noise_lut",_noise)
+		node.material_override.set_shader_parameter("seed",randf()*40.)
+		add_child(node)
+		auras[key]=node
+	var length:=a.distance_to(b)
+	if length<.05 or radius<.004:return
+	var o:MeshInstance3D=auras[key]
+	var up:=(b-a)/length
+	var side:=up.cross(Vector3.RIGHT if absf(up.x)<.9 else Vector3.BACK).normalized()
+	o.visible=true
+	o.transform=Transform3D(side*radius,up*length,side.cross(up)*radius,(a+b)*.5)
+	o.material_override.set_shader_parameter("span",length/radius)
+	o.material_override.set_shader_parameter("flare",flare)
+	o.material_override.set_shader_parameter("power",strength)
+	o.material_override.set_shader_parameter("aura",tint)
+
+func _piece(key:String,mesh:Mesh,shader:Shader,tint:Color,strength:float)->MeshInstance3D:
+	if !auras.has(key):
+		var node:=MeshInstance3D.new()
+		node.mesh=mesh
+		node.layers=FX_LAYER
+		node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.extra_cull_margin=4.
+		node.material_override=ShaderMaterial.new()
+		node.material_override.shader=shader
+		node.material_override.set_shader_parameter("noise_lut",_noise)
+		node.material_override.set_shader_parameter("seed",randf()*40.)
+		add_child(node)
+		auras[key]=node
+	var o:MeshInstance3D=auras[key]
+	o.visible=true
+	o.material_override.set_shader_parameter("aura",tint)
+	o.material_override.set_shader_parameter("power",strength)
+	return o
+
+## What a beam does where it strikes: a ball of light on the surface, jagged shards around it, and streaks thrown off.
+## way points from there back to where the beam comes from. size is the ball's radius.
+func strike(key:String,at:Vector3,way:Vector3,size:float,tint:Color,strength:=1.):
+	if blind or strength<.02 or size<.01:return
+	var o:=_piece(key,beams,preload("res://shaders/strike.gdshader"),tint,strength)
+	o.transform=Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*size*10.),at)
+	o.material_override.set_shader_parameter("age",time)
+	light(at,7.*minf(1.2,strength),4.+size*16.,tint)
+	var side:=way.cross(Vector3.UP if absf(way.y)<.94 else Vector3.RIGHT).normalized()
+	var up:=way.cross(side)
+	var throw:=5.+11.*sqrt(size)
+	for i in 5:
+		if randf()>pace*60.*strength*[.4,.6,.85,1.][quality]:continue
+		var a:=randf()*TAU
+		var out:Vector3=side*cos(a)+up*sin(a)
+		mote(at+out*size*.8+way*size*.4,(out+way*randf_range(-.05,.6))*throw*randf_range(.6,1.6),(.05+size*.16)*randf_range(.7,1.5),randf_range(.18,.5),tint.lerp(Color.WHITE,.45*randf()),6.)
+	if randf()<pace*13.*strength: # it crawls over whatever it hits
+		var a:=randf()*TAU
+		lightning(at,at+(side*cos(a)+up*sin(a))*size*randf_range(3.,5.5)-way*size*.6,.012+size*.06,tint,.14)
+
+## The fire around an awakened body. size: how wide and how high, stand: which way it burns.
+func aura(key:String,at:Vector3,size:Vector2,tint:Color,strength:=1.,stand:=Vector3.UP):
+	if blind or strength<.02:return
+	var o:=_piece(key,beams,preload("res://shaders/aura.gdshader"),tint,strength)
+	o.transform=Transform3D(Basis.IDENTITY.scaled(Vector3(size.x,size.y,1.)),at)
+	o.extra_cull_margin=size.y
+	o.material_override.set_shader_parameter("stand",stand)
+
+var _bank:BoxMesh
+## The cloud of a great blast, age seconds after it went off. scale 1 covers the city.
+func cataclysm(key:String,at:Vector3,age:float,scale_by:float,tint:Color,fade:=1.,reach:=470.,green:=0.,bank:=1.,roll:=-1.):
+	if blind or fade<.01:return
+	if !_bank:
+		_bank=BoxMesh.new()
+		_bank.size=Vector3(1520.,1640.,1520.)
+	var o:=_piece(key,_bank,preload("res://shaders/cataclysm.gdshader"),tint,1.)
+	o.ignore_occlusion_culling=true # it is drawn over what stands before it, and must never drop out of a picture
+	o.transform=Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*scale_by),at)
+	for p in [["age",age],["fade",fade],["reach",reach],["green",green],["bank",bank],["roll",roll if roll>=0. else age*(95. if age<2. else 40.)],["steps",[30,40,52,64][quality]]]:o.material_override.set_shader_parameter(p[0],p[1])
+
+var _flow:MultiMesh
+## Power leaving a body along a bowed path. limbs: ten pairs of joints. head and tail say how much of the way is filled.
+func stream(key:String,limbs:PackedVector3Array,to:Vector3,bow:Vector3,from_tint:Color,to_tint:Color,strength:float,head:=1.,tail:=0.,girth:=1.,mouth:=3.,into:=false):
+	if blind or strength<.02:return
+	if !_flow:
+		var bent:=PlaneMesh.new() # a strip with enough joints to bend along the path
+		bent.subdivide_depth=9
+		bent.size=Vector2.ONE
+		_flow=MultiMesh.new()
+		_flow.transform_format=MultiMesh.TRANSFORM_3D
+		_flow.use_custom_data=true
+		_flow.mesh=bent
+		_flow.instance_count=1500
+		var rng:=RandomNumberGenerator.new()
+		rng.seed=11
+		for i in 1500:
+			_flow.set_instance_transform(i,Transform3D.IDENTITY)
+			_flow.set_instance_custom_data(i,Color(rng.randf(),rng.randf(),rng.randf(),rng.randf()))
+	if !auras.has(key):
+		var node:=MultiMeshInstance3D.new()
+		node.multimesh=_flow
+		node.layers=FX_LAYER
+		node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.custom_aabb=BOUNDS
+		node.material_override=ShaderMaterial.new()
+		node.material_override.shader=preload("res://shaders/stream.gdshader")
+		add_child(node)
+		auras[key]=node
+	var o:MultiMeshInstance3D=auras[key]
+	o.visible=true
+	_flow.visible_instance_count=[500,800,1150,1500][quality]
+	for p in [["limbs",limbs],["far_end",to],["bow",bow],["tone_a",from_tint],["tone_b",to_tint],["clock",time],["power",strength],["front",head*1.05],["tail",tail],["girth",girth],["mouth",mouth],["into",into]]:
+		o.material_override.set_shader_parameter(p[0],p[1])
+
+func shake(amount:float):tremor=maxf(tremor,amount)
+
+## Sways the lens by up to a few degrees. Smooth, so it looks the same at any frame rate.
+func sway(cam:Camera3D,setting:float):
+	var s:=minf(tremor,1.6)*setting
+	var t:=time
+	if rattle>.01: # eleven to twenty times a second
+		var hard:=minf(rattle,1.)*setting*.013
+		cam.rotate_object_local(Vector3.RIGHT,hard*(sin(t*97.)+.7*sin(t*127.+1.)))
+		cam.rotate_object_local(Vector3.UP,hard*(sin(t*89.+4.)+.7*sin(t*119.+3.)))
+		cam.rotate_object_local(Vector3.BACK,hard*.8*sin(t*71.+2.))
+	if s<.002:return
+	cam.rotate_object_local(Vector3.RIGHT,s*.02*(sin(t*41.)+.7*sin(t*67.+1.)+.5*sin(t*23.+2.)))
+	cam.rotate_object_local(Vector3.UP,s*.02*(sin(t*37.+4.)+.7*sin(t*71.+3.)+.5*sin(t*19.+5.)))
+	cam.rotate_object_local(Vector3.BACK,s*.017*(sin(t*31.+2.)+.6*sin(t*53.)))
 
 func mote(pos:Vector3,vel:Vector3,size:float,life:float,color:Color=CRIMSON,fall:float=0.):
 	_spawn(sparks,Transform3D(vel,Vector3(time,life,size),Vector3(fall,.018,0.),pos),color,life)
@@ -210,11 +360,12 @@ func blast(pos:Vector3,radius:float,tint:Color=CRIMSON,heavy:float=1.):
 	light(pos,3.6*heavy,clampf(radius*1.5,4.,30.),tint)
 	kick=maxf(kick,heavy*.19/(1.+d*.045))
 	pulse=maxf(pulse,.38*heavy)
+	if radius>=8. and tint!=GOLD:shake(minf(.3,.05+radius*.011)*heavy/(1.+pow(d/38.,2.))) # magic only: shells burst in gold
 	for i in mini(130,int(16+4.*radius)):
 		var v=Vector3(randf_range(-1,1),randf_range(-.42,1.),randf_range(-1,1)).normalized()*randf_range(.5,1.15)*maxf(radius,4.)*1.5
 		mote(pos,v,randf_range(.2,.65)*sqrt(heavy),randf_range(.35,1.2),tint.lerp(GOLD,randf()*.65),9.)
 	wave(pos,radius,tint,.35+radius*.012)
-	if radius>2.:
+	if radius>2. and !cold:
 		for i in mini(22,6+int(radius*1.8)):
 			var side=Vector3(randf_range(-1,1),randf_range(-.1,1.),randf_range(-1,1)).normalized()
 			var v=side*radius*randf_range(.5,1.4)
@@ -339,6 +490,9 @@ func start(dt:float):
 		_extent=Vector2(height*eye.get_viewport().get_visible_rect().size.aspect()+.24,height+.2)
 	pulse=move_toward(pulse,0.,dt*2.25)
 	kick=move_toward(kick,0.,dt*.98)
+	tremor=maxf(0.,tremor-dt*(.35+tremor*1.9))
+	rattle=move_toward(rattle,0.,dt*1.5)
+	fervor=move_toward(fervor,0.,dt*.7)
 	var decay:=exp(-dt*6.)
 	for i in range(1,lights.size()):
 		var l:OmniLight3D=lights[i]
@@ -371,7 +525,7 @@ func start(dt:float):
 		var r:float=a[1]*(1.-k*k)
 		if k<.025 or !_in_view(a[0],maxf(a[1],a[7]) if a[5]==3 else a[1]*1.15):continue
 		if a[5]==0:
-			ring(a[0],r,Vector3.UP,.022+r*.009,a[2],k)
+			ring(a[0],r,_lie(a[0]),.022+r*.009,a[2],k)
 			if !_busy or shells<2:ring(a[0],r*.96,Vector3(.14,.98,.1),.018+r*.002,a[2],k)
 			# Backface culling makes spheres invisible from inside.
 			if _eye_at.distance_squared_to(a[0])>r*r and shells<[2,3,4,6][quality]:
@@ -500,6 +654,10 @@ func _wind(a:Array,k:float):
 			pts.append(a[0]+Vector3(cos(ang)*r,a[7]*u,sin(ang)*r))
 		ribbon(pts,minf(.6,a[1]*.2)*(.5+.5*k),a[2] if arm%2 else a[2].lerp(LILAC,.4),minf(1.,k*1.7),arm%2==0)
 
+## Which way the ground faces under a ring: up, except on the beaches.
+func _lie(at:Vector3)->Vector3:
+	return Beach._normal(at.x,at.z) if Beach.off(at.x,at.z)>0. and absf(at.y-Beach.sand(at.x,at.z))<1. else Vector3.UP
+
 func ring(center:Vector3,r:float,normal:Vector3,w:float,c:Color,alpha:float=1.,sigil:bool=false):
 	if blind or rings>=96 or alpha<.015 or r<.001 or !_in_view(center,r*1.25):return
 	var n=normal.normalized()
@@ -510,6 +668,8 @@ func ring(center:Vector3,r:float,normal:Vector3,w:float,c:Color,alpha:float=1.,s
 	circles.set_instance_custom_data(rings,Color(w/maxf(r,.01),1. if sigil else 0.,0.,0.))
 	rings+=1
 
+var _stood:=Vector3.INF # where she was, and how she has been moving
+var _wake:=Vector3.ZERO
 func hands(hero,dt:float,power:float,flight:bool,speed:float,awakened:bool,shield:bool):
 	var center=hero.to_global(Vector3.UP*1.1)
 	var strong=1. if awakened else 0.
@@ -557,22 +717,73 @@ func hands(hero,dt:float,power:float,flight:bool,speed:float,awakened:bool,shiel
 		for i in 3:
 			ring(center,1.53,Vector3(sin(time+i*2.),.65,cos(time+i*2.)),.011,CRIMSON,.64)
 	if awakened:
+		var drift:Vector3=((center-_stood)/maxf(dt,.001)).limit_length(60.) if _stood.distance_to(center)<8. else Vector3.ZERO
+		_wake=_wake.lerp(drift,1.-exp(-dt*6.))
+		aura("hero fire",hero.to_global(Vector3.UP),Vector2(1.8,2.5)*(1.+1.3*fervor),CRIMSON,.4+1.05*fervor,Vector3.UP-_wake*.022)
+		if randf()<dt*40.*fervor:mote(center+Vector3(randfn(0.,.8),-.9,randfn(0.,.8)),Vector3(0.,randf_range(3.,8.),0.),.1,.7,GOLD)
 		ring(center-Vector3.UP*.95,1.26,Vector3.UP,.02,GOLD,.9,true)
 		for i in 3:
 			var az=time*3.+i*2.09
 			var pos=center+Vector3(cos(az),sin(az*2.)*.74,sin(az))*.98
 			if randf()<dt*25.:mote(pos,Vector3.UP*1.65,.18,.58,GOLD)
 			flash(pos,.48,GOLD,.65)
-	if awakened and flight:
-		# Two pairs of burning wings rise from her shoulders and sweep back with speed.
-		var back=hero.global_basis.orthonormalized()
-		var sweep=clampf(speed/40.,0.,1.)
-		for i in (2 if quality<2 else 4):
-			var s=1. if i%2 else -1.
-			var high=1. if i<2 else .45
-			var beat=sin(time*2.4+i*.4)*.16
-			var pts=PackedVector3Array()
-			for j in 9:
-				var u=j/8.
-				pts.append(center+back*Vector3(s*(.13+1.5*u*(1.-.5*sweep)),.32+high*(1.25*sin(u*2.1)+beat*u)-u*u*.7,.16+.35*u+1.5*u*sweep+.07*sin(time*5.-u*7.+i)))
-			ribbon(pts,.3*high+.05,CRIMSON if i<2 else GOLD,.85)
+	_stood=center
+	if awakened and flight:_wings(hero,clampf(speed/40.,0.,1.))
+
+## Two burning wings. They grow out of her back at the shoulder blades: each has an arm that starts under the skin there,
+## and long feathers that leave the arm one after another, the first of them from the root itself.
+func _wings(hero,sweep:float):
+	var rig=hero.outfit
+	# Follow the animated outfit through rolls and dives, including inverted poses.
+	var l:Vector3=hero.to_global(rig.shoulders[0])
+	var r:Vector3=hero.to_global(rig.shoulders[1])
+	var spine:Vector3=hero.to_global(rig.point(rig.bones.spine_05))
+	var up:Vector3=(spine-hero.to_global(rig.point(rig.bones.spine_02))).normalized()
+	var rear:Vector3=(r-l).cross(up).normalized()
+	if !rear.is_normalized() or !up.is_normalized():return
+	var out:=up.cross(rear)
+	var tall:=(l+r)*.5
+	for i in 2:
+		var s:=1. if i else -1.
+		var beat:=sin(time*2.4)*(.2-.12*sweep)
+		var root:=tall+out*s*.075-up*.09+rear*.05 # inside her back: what shows begins at the skin
+		var arm:=PackedVector3Array()
+		for j in 10:
+			var u:=j/9.
+			var x:=.95*sin(u*1.45)*(1.-.42*sweep)
+			var y:=1.12*sin(u*2.35)*(1.-.35*sweep)+beat*u*u+.1*u
+			var z:=.17*minf(1.,u*5.)+(.25+1.25*sweep)*u*u
+			arm.append(root+out*s*x+up*y+rear*z)
+		_quill(arm,.17,.07,CRIMSON,1.)
+		_quill(arm,.05,.02,GOLD,.9)
+		var feathers:int=[4,5,6,7][quality]
+		for f in feathers:
+			var v:=float(f)/(feathers-1)
+			var from:=arm[mini(8,roundi(v*8.))]
+			var reach:=lerpf(.62,1.2,sin(v*2.2))
+			var fall:=out*s*lerpf(.12,.95,v)*(1.-.5*sweep)-up*lerpf(1.,.5,v)*(1.-.45*sweep)+rear*(.22+1.1*sweep)
+			var pts:=PackedVector3Array()
+			for j in 7:
+				var u:=j/6.
+				pts.append(from+fall*reach*u-up*.16*u*u+rear*.05*sin(time*5.-u*5.+f)*u+up*beat*.4*u*v)
+			_quill(pts,.13,.012,CRIMSON if f%3 else LILAC.lerp(CRIMSON,.6),.85)
+		flash(root+rear*.09,.5,CRIMSON,.85) # the glow where they come out
+		flash(root+rear*.09,.2,GOLD,.9)
+		if randf()<pace*22.:mote(arm[randi_range(3,9)],rear*1.4-up*.7,.09,.6,CRIMSON if randf()<.6 else GOLD,1.)
+
+## A band that is broad at its root and runs out to a point.
+func _quill(pts:PackedVector3Array,w:float,tip:float,c:Color,alpha:float):
+	if blind or !_in_view(pts[pts.size()/2],2.):return
+	var a:Vector3
+	var b:Vector3
+	alpha*=smoothstep(.3,1.3,_eye_at.distance_to(pts[0]))
+	for i in pts.size():
+		var u:=float(i)/(pts.size()-1)
+		var side:=(pts[mini(i+1,pts.size()-1)]-pts[maxi(i-1,0)]).cross(_eye_at-pts[i]).normalized()*lerpf(w,tip,u*u)*(.8+.45*sin(PI*u))
+		if i>0 and _ribbon_count<_ribbons.instance_count:
+			_ribbons.set_instance_transform(_ribbon_count,Transform3D(a,b,pts[i]-side,pts[i]+side))
+			_ribbons.set_instance_color(_ribbon_count,Color(c,alpha*(1.-.6*u*u)))
+			_ribbon_count+=1
+			line(pts[i-1],pts[i],w*.1,c,alpha*(1.-.7*u))
+		a=pts[i]-side
+		b=pts[i]+side

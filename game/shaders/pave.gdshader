@@ -7,6 +7,7 @@ varying vec3 world;
 varying vec3 local;
 varying vec3 nrm;
 varying flat float kind;
+uniform sampler2D power_grid : filter_nearest, repeat_disable;
 void vertex() { world = VERTEX; local = VERTEX - MODEL_MATRIX[3].xyz; nrm = NORMAL; kind = INSTANCE_CUSTOM.x; }
 void fragment() {
 	vec3 n = normalize(nrm), bent;
@@ -43,10 +44,17 @@ void fragment() {
 			col = mix(col, vec3(.4, .38, .35), lip);
 		} else if (kind > .5) col = mix(col, vec3(.4, .38, .35), band(reach - 19.2, .1, px));
 	}
+	ruin(world, bent, col, rough);
 	soak(world, n, bent, col, rough);
 	float along = min(o.x, o.y), pool = dot(vec2(reach - 22.0, along - 15.0), vec2(reach - 22.0, along - 15.0));
-	EMISSION = col * vec3(1.0, .72, .42) * dusk * 1.6 * exp(-pool * .05);
-	if (kind < .5) EMISSION += col * vec3(1.0, .74, .46) * dusk * .5 * smoothstep(21.5, 19.0, reach);
+	vec2 block = world.xz-local.xz, side = step(vec2(0.),local.xz)*2.-1.;
+	vec2 pole = block+side*(o.x>o.y ? vec2(22.67,15.) : vec2(15.,22.67));
+	float supply = texelFetch(power_grid,ivec2(floor(pole*.2+72.5)),0).r;
+	EMISSION = col * vec3(1.0, .72, .42) * dusk * 1.6 * exp(-pool * .05) * supply;
+	if (kind < .5) {
+		float rooms = texelFetch(power_grid,ivec2(floor((block+side*10.)*.2+72.5)),0).g;
+		EMISSION += col * vec3(1.0, .74, .46) * dusk * .5 * (1.-smoothstep(19.,21.5,reach)) * rooms;
+	}
 	ALBEDO = col;
 	ROUGHNESS = rough;
 	METALLIC = 0.;

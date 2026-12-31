@@ -151,7 +151,7 @@ func move(g,dt:float,v:Vector3,drive:Vector3,boost:bool,landing:bool)->Vector3:
 			var lean:float=-drive.dot(normal)
 			if _hit.get_collider_rid()==g.city._land:break
 			var vertical:=absf(normal.y)>.68
-			var can_hit:=thrust and lean>.32 and closing>.1 or flung and normal.y<.68 and closing>10.
+			var can_hit:bool=thrust and lean>.32 and closing>.1 or flung and (normal.y<.68 or g.piercing) and closing>(1. if g.piercing else 10.)
 			# A capsule grazing a ledge reports a diagonal normal. Protect
 			# those landings too, while leaving head-on wall flight intact.
 			if not boosting:
@@ -187,7 +187,7 @@ func move(g,dt:float,v:Vector3,drive:Vector3,boost:bool,landing:bool)->Vector3:
 				g.fx.dust(point,2.2,6)
 				g.hero.jolt(g.hero.global_basis.orthonormalized().transposed()*-dir)
 			_burst(g,point,dir,boosting,not ob)
-			if flung and not ob:v.y=clampf(v.y,.8,4.)
+			if flung and not ob and not g.piercing:v.y=clampf(v.y,.8,4.)
 			if not punched:
 				v=dir*target*(.96 if boosting else .92)
 				punched=true

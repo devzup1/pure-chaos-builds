@@ -58,10 +58,11 @@ func _ready():
 	env.fog_sky_affect=0.
 	env.glow_enabled=true
 	env.glow_blend_mode=Environment.GLOW_BLEND_MODE_ADDITIVE
-	env.glow_strength=.82
-	env.glow_intensity=.42
-	env.glow_hdr_threshold=1.35
-	env.glow_hdr_scale=1.6
+	env.glow_strength=1.
+	env.glow_hdr_scale=1.8
+	env.glow_hdr_luminance_cap=9.
+	# most of the light stays close to its source and little of it travels far: a halo that fades fast
+	for k in 7:env.set_glow_level(k,[.5,1.,.8,.42,.16,0.,0.][k])
 	env.adjustment_enabled=true
 	env.adjustment_contrast=1.04
 	env.adjustment_saturation=1.06
@@ -149,8 +150,8 @@ func set_time(h:float):
 	_canopy.density=lerpf(.0014,.006,day)*(1.-cover*.44)
 	sun.light_volumetric_fog_energy=lerpf(.6,1.12,day)
 	# lamps, signs and windows bloom at night; in daylight only what is truly bright
-	env.glow_hdr_threshold=lerpf(.92,1.35,day)
-	env.glow_intensity=lerpf(.62,.42,day)
+	env.glow_hdr_threshold=lerpf(1.02,3.,day) # sunlit white paint stays under it
+	env.glow_intensity=lerpf(.85,.5,day)
 	env.adjustment_color_correction=_cube(alt)
 	_shown=-1.
 	tick(0.,0.,0.)
@@ -200,16 +201,14 @@ func set_quality(q):
 	sun.directional_shadow_mode=DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if q>=2 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	RenderingServer.directional_shadow_atlas_set_size([1024,2048,4096,4096][q],true)
 	RenderingServer.directional_soft_shadow_filter_set_quality([RenderingServer.SHADOW_QUALITY_HARD,RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW,RenderingServer.SHADOW_QUALITY_SOFT_LOW,RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM][q])
-	env.ssao_enabled=q>=2
-	env.ssao_radius=1.4
-	env.ssao_intensity=1.5
-	env.ssao_power=1.4
-	RenderingServer.environment_set_ssao_quality(RenderingServer.ENV_SSAO_QUALITY_LOW if q==2 else RenderingServer.ENV_SSAO_QUALITY_MEDIUM,true,.5,2,50.,130.)
 	env.glow_enabled=q>0
 	env.volumetric_fog_enabled=q>=2
 	RenderingServer.environment_set_volumetric_fog_volume_size(64 if q==2 else 96,64)
 
+var clear:=0. # 1 lifts the distance haze for a shot from far away
+
 func tick(dt,storm,_pulse,ascended=false,height:=0.):
+	env.fog_density=1.-.9*clear*(1.-deep)
 	# The mist lies in the streets. Without this the view from the air was a white wall.
 	env.volumetric_fog_density=(base_mist+.0022*rain)*exp(-maxf(0.,height-4.)/22.)
 	# Updating a sky also rebuilds its lighting cube. Only change it during transitions.

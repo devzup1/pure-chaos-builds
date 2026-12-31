@@ -5,6 +5,34 @@ const RELEASES_PER_PAGE:=8
 var versions:=RELEASE_NOTES.keys()
 var release_start:=0
 var selected_release:=0
+const NOTE_AREA:=Rect2(688,375,1060,548)
+const NOTE_TRACK:=Rect2(1765,375,7,548)
+var note_drag:=-1.
+
+class ReleaseBody extends Control:
+	var entries:Array=[]
+	var face:Font
+	var scroll:=0.
+	var limit:=0.
+	func load_notes(notes:Array,font_face:Font):
+		face=font_face
+		entries.clear()
+		var y:=0.
+		for note in notes:
+			entries.append([y,note])
+			y+=face.get_multiline_string_size(note,HORIZONTAL_ALIGNMENT_LEFT,1000,28).y+29.
+		limit=maxf(0.,y-29.+8.-size.y)
+		scroll=0.
+		queue_redraw()
+	func _draw():
+		for entry in entries:
+			var y:float=entry[0]+30.-scroll
+			if y>size.y+30.:break
+			var at:=Vector2(16,y-10.)
+			draw_colored_polygon(PackedVector2Array([at+Vector2.UP*6,at+Vector2.RIGHT*6,at+Vector2.DOWN*6,at+Vector2.LEFT*6]),A)
+			draw_multiline_string(face,Vector2(50,y),entry[1],HORIZONTAL_ALIGNMENT_LEFT,1000,28,-1,W)
+
+var note_body:=ReleaseBody.new()
 var build_version:="v"+str(ProjectSettings.get_setting("application/config/version"))
 const W=Color("fff4eb")
 const M=Color("d8c5c8")
@@ -14,6 +42,9 @@ const ENEMY_MARK=Color("ff634a")
 var _behind_side:=1.
 const DK=Color("0c0915")
 const DIM=Color(.03,.017,.06,.80)
+const BOSS_SYMBOLS=[preload("res://assets/boss_hulk.res"),preload("res://assets/boss_doom.res")]
+const BOSS_CARDS=[Rect2(342,460,600,206),Rect2(978,460,600,206)]
+const BOSS_BACK=Rect2(820,714,280,72)
 
 const YN=["Off","On"]
 const LIMITS=[0,30,60,90,120,144,165,240]
@@ -27,7 +58,7 @@ const SETTINGS={
 		"Graphics quality":["quality",["Performance","Balanced","High","Ultra"],"Shadows, light, crowd detail and how much rubble stays on the ground."],
 		"Upscaling":["upscaler",preload("res://upscaling.gd").NAMES,"Draws a smaller picture and rebuilds it at full size, which is faster for the graphics card. Standard leaves the size to the graphics quality."],
 		"Upscaling quality":["upscale_mode",preload("res://upscaling.gd").MODES,"How small that picture is. Native looks best, Ultra performance runs fastest. Needs AMD FSR or NVIDIA DLSS."],
-		"Motion blur":["motion_blur",YN,"Adds a short, subtle trail to fast movement. Menus and the HUD stay sharp."],
+		"Motion blur":["motion_blur",YN,"Blurs what moves fast. Wanda, the menus and the HUD stay sharp."],
 		"Ray tracing":["ray_tracing",YN,"Traced sky light, bounced light and reflections. Costs a lot of frame rate."]},
 	"World":{
 		"Weather":["weather",preload("res://weather.gd").NAMES,"Random changes the sky every few minutes. The others hold it."],
@@ -72,11 +103,14 @@ var pick=-1
 var row=0:
 	set(value):
 		row=value
+		if g and g.page=="boss_select" and value<2:boss_choice=value
 		if g and g.page=="changelog" and value<RELEASES_PER_PAGE and release_start+value<versions.size():
-			selected_release=release_start+value
+			if selected_release!=release_start+value:select_release(release_start+value)
 var wheel_axis=Vector2.ZERO
 var pointer=Vector2.ZERO
 var boxes=[]
+var boss_choice:=0
+var boss_stick:=Vector2.ZERO
 var capture=false
 var drag=false
 var tab=0
@@ -130,6 +164,11 @@ var pen:CanvasItem=self
 var pins:=Pins.new()
 
 func setup():
+	note_body.clip_contents=true
+	note_body.mouse_filter=MOUSE_FILTER_IGNORE
+	note_body.size=NOTE_AREA.size
+	note_body.hide()
+	add_child(note_body)
 	pins.ui=self
 	pins.mouse_filter=MOUSE_FILTER_IGNORE
 	add_child(pins)
@@ -154,6 +193,8 @@ func setup():
 		accents.append(Vector2(randf_range(50.,750.),randf_range(80.,980.)))
 
 func enter_page():
+	note_body.visible=g.page=="changelog"
+	note_drag=-1.
 	if g.page=="play":lesson.start()
 	else:lesson.held=false
 	age=0.
@@ -164,6 +205,11 @@ func enter_page():
 	if g.page=="options":turn(tab)
 	if g.page=="changelog":show_releases(0)
 	if g.page=="game_over":labels=["Restart","Main Menu"]
+	if g.page=="boss_select":
+		labels=["Hulk","Doctor Doom","Back"]
+		boss_stick=Vector2.ZERO
+		boxes.assign(BOSS_CARDS)
+		boxes.append(BOSS_BACK)
 	queue_redraw()
 
 func _process(dt):
@@ -248,6 +294,9 @@ func _draw():
 	var full=Rect2(-offset/ratio,size/ratio)
 	if g.page=="play":
 		hud(full)
+		return
+	if g.page=="boss_select":
+		boss_screen(full)
 		return
 	boxes.clear()
 	if g.page=="title":
@@ -503,6 +552,54 @@ func _try_pad(at:Vector2):
 		draw_rect(Rect2(bar.position,Vector2(bar.size.x*clampf(t,0.,1.),10)),RED if t>g.pad.pull else M)
 		rule(bar.position+Vector2(bar.size.x*g.pad.pull,-4),bar.position+Vector2(bar.size.x*g.pad.pull,14),A,2.)
 
+func boss_screen(full:Rect2):
+	var gold:=Color("e5b081")
+	draw_rect(full,Color(.025,.009,.025,.7))
+	draw_texture_rect(fade,full,false,Color(1.,1.,1.,.6))
+	center("Choose your boss",Vector2(960,324),90,W,title_face)
+	for side in [-1.,1.]:
+		rule(Vector2(960.+side*18.,355),Vector2(960.+side*246.,355),Color(gold,.64))
+	kite(Vector2(960,355),8.,gold)
+	kite(Vector2(960,355),4.,RED,true)
+	center("Earn all six Scarlet Runes to start the fight.",Vector2(960,408),27,M,regular)
+	for i in BOSS_CARDS.size():
+		var card:Rect2=BOSS_CARDS[i]
+		var selected:bool=row==i
+		var edge:=gold if selected else Color(gold,.38)
+		draw_rect(card,Color("110a13ed"))
+		if selected:draw_texture_rect(glow,card,false)
+		draw_rect(card,edge,false,2. if selected else 1.)
+		var badge:=card.position+Vector2(110,103)
+		_draw_boss_symbol(i,badge)
+		var anchor:=card.position+Vector2(396,103)
+		center(labels[i],anchor+Vector2(0,15),48,W if selected else M,title_btn)
+		if selected:
+			var mark:=anchor+Vector2(0,48)
+			rule(mark-Vector2(96,0),mark-Vector2(12,0),edge)
+			rule(mark+Vector2(12,0),mark+Vector2(96,0),edge)
+			kite(mark,5.,gold,true)
+	if row==2:draw_texture_rect(inset,BOSS_BACK,false)
+	center(labels[2],BOSS_BACK.get_center()+Vector2(0,12),34,W if row==2 else M,title_btn)
+	if row==2:
+		for side in [-1.,1.]:kite(BOSS_BACK.get_center()+Vector2(84*side,0),5.,gold,true)
+
+func _draw_boss_symbol(i:int,at:Vector2):
+	var texture:Texture2D=BOSS_SYMBOLS[i]
+	if i==0:
+		# Include the transparent padding around the 1022 px fist emblem.
+		draw_texture_rect_region(texture,Rect2(at-Vector2(77,77),Vector2(154,154)),Rect2(88,99,1064,1064))
+		return
+	# Clip the original Doom art to the circular rim.
+	var origin:=Vector2(247.5,249.5)
+	var radius:=243.
+	var points:=PackedVector2Array()
+	var uv:=PackedVector2Array()
+	for j in 80:
+		var dir:=Vector2.from_angle(TAU*j/80.)
+		points.append(at+dir*74.)
+		uv.append((origin+dir*radius)/texture.get_size())
+	draw_polygon(points,PackedColorArray([Color.WHITE]),uv,texture)
+
 func title_screen(full):
 	var x:=1512.
 	var ivory:=Color("fff1d5")
@@ -576,6 +673,7 @@ func back():
 	g.save()
 	match g.page:
 		"title":row=labels.size()-1
+		"boss_select":g.switch_page("title")
 		"pause":g.switch_page("play")
 		"looks":
 			g.menu_angle=0.
@@ -587,16 +685,22 @@ func back():
 func activate(dir=1):
 	if g.page=="options" and row<labels.size()-1:sound()
 	elif g.page=="looks" and row<9:g.sound.ui("ui_open",.85,.9+row*.032)
-	elif g.page in ["title","pause","keys","game_over"]:g.sound.ui("ui_accept",.89)
+	elif g.page in ["title","boss_select","pause","keys","game_over"]:g.sound.ui("ui_accept",.89)
 	match g.page:
 		"game_over":
 			if row==0 and g.wanted.boss.fighting():g.retry_hulk()
 			elif row==0:g.Loading.travel(g,"Combat" if g.combat else "Sandbox",g.restart)
 			else:g.Loading.travel(g,labels[row],g.restart.bind(true))
 		"title":
-			if row<2:g.Loading.travel(g,labels[row],g.new_game.bind(row==1))
+			if row==0:g.Loading.travel(g,labels[row],g.new_game.bind(false))
+			elif row==1:g.switch_page("boss_select")
 			elif row==labels.size()-1:quit_game()
 			else:g.switch_page(["looks","options","keys","guide","changelog"][row-2])
+		"boss_select":
+			if row==2:back()
+			else:
+				g.doom_selected=row==1
+				g.Loading.travel(g,labels[row],g.new_game.bind(true))
 		"pause":
 			if row==0:back()
 			elif row<=4:g.switch_page(["looks","options","keys","guide"][row-1])
@@ -673,6 +777,21 @@ func handle(e):
 		return
 	if e is InputEventMouse:
 		pointer=(e.position-offset)/ratio
+		if g.page=="changelog" and note_body.limit>0.:
+			if e is InputEventMouseMotion and note_drag>=0.:
+				scroll_to_thumb(pointer.y)
+				return
+			if e is InputEventMouseButton:
+				if e.button_index==1:
+					if not e.pressed:note_drag=-1.
+					elif NOTE_TRACK.grow(15.).has_point(pointer):
+						var thumb:=note_thumb()
+						note_drag=clampf(pointer.y-thumb.position.y,0.,thumb.size.y) if thumb.has_point(Vector2(thumb.get_center().x,pointer.y)) else thumb.size.y*.5
+						scroll_to_thumb(pointer.y)
+						return
+				if e.pressed and e.button_index in [4,5] and pointer.x>=NOTE_AREA.position.x-40.:
+					scroll_notes((1. if e.button_index==5 else -1.)*104.*e.factor)
+					return
 		var match_i=hover(pointer)
 		if e is InputEventMouseMotion:
 			if drag and g.page=="looks":g.menu_angle+=e.relative.x*.009
@@ -708,7 +827,29 @@ func handle(e):
 	if e is InputEventKey and e.pressed:k=e.keycode
 	if e is InputEventJoypadButton and e.pressed:
 		k={JOY_BUTTON_A:KEY_ENTER,JOY_BUTTON_B:KEY_ESCAPE,JOY_BUTTON_START:KEY_ESCAPE,JOY_BUTTON_DPAD_UP:KEY_UP,JOY_BUTTON_DPAD_DOWN:KEY_DOWN,JOY_BUTTON_DPAD_LEFT:KEY_LEFT,JOY_BUTTON_DPAD_RIGHT:KEY_RIGHT,JOY_BUTTON_LEFT_SHOULDER:KEY_Q,JOY_BUTTON_RIGHT_SHOULDER:KEY_E}.get(e.button_index,0)
+	if g.page=="boss_select":
+		if e is InputEventJoypadMotion and e.axis in [JOY_AXIS_LEFT_X,JOY_AXIS_LEFT_Y]:
+			var previous:=boss_stick[e.axis]
+			boss_stick[e.axis]=e.axis_value
+			if absf(previous)<.55 and absf(e.axis_value)>=.55:
+				if e.axis==JOY_AXIS_LEFT_X:k=KEY_LEFT if e.axis_value<0. else KEY_RIGHT
+				else:k=KEY_UP if e.axis_value<0. else KEY_DOWN
+		var before:int=row
+		match k:
+			KEY_LEFT,KEY_A:row=0
+			KEY_RIGHT,KEY_D:row=1
+			KEY_UP,KEY_W:row=boss_choice
+			KEY_DOWN,KEY_S:row=2
+			_:before=-1
+		if before>=0:
+			if row!=before:sound()
+			return
 	if !k or labels.is_empty():return
+	if g.page=="changelog" and k in [KEY_PAGEUP,KEY_PAGEDOWN,KEY_Q,KEY_E,KEY_HOME,KEY_END]:
+		var amount:=NOTE_AREA.size.y-64.
+		if k in [KEY_HOME,KEY_END]:amount=note_body.limit
+		scroll_notes(-amount if k in [KEY_PAGEUP,KEY_Q,KEY_HOME] else amount)
+		return
 	if k in [KEY_UP,KEY_DOWN,KEY_W,KEY_S]:
 		row=posmod(row+(-1 if k in [KEY_UP,KEY_W] else 1),labels.size())
 		sound()
@@ -852,6 +993,7 @@ func hud(full):
 	if g.pain>0.:draw_rect(full,Color(.85,0.,.08,g.pain*.32))
 	if g.wheel:
 		draw_wheel(full)
+		if g.wanted.doom and g.wanted.doom.escaping():g.wanted.doom.escape_hud(self)
 		return
 	var hero=m.host.position if m.host else g.body.position
 	var area="Meridian Square"
@@ -861,7 +1003,7 @@ func hud(full):
 	elif hero.z>91:area="South Quay"
 	var shore=g.city.inland(hero.x,hero.z)
 	if hero.x>510. and shore>0.:area="Eastmere"
-	elif shore<47.:area="Waterfront" if shore>0. else ("Starlake Bridge" if g.city.on_deck(hero.x,hero.z) and hero.y>g.city.deck_y(hero.x)-2. else ("Under the Bay" if hero.y<g.city.SEA else "Starlake Bay"))
+	elif shore<47.:area="Waterfront" if shore>0. else ("Starlake Bridge" if g.city.on_deck(hero.x,hero.z) and hero.y>g.city.deck_y(hero.x)-2. else ("Under the Bay" if hero.y<g.city.SEA else ("Starlake Beach" if g.city.street_y(hero.x,hero.z)>g.city.SEA else "Starlake Bay")))
 	star(Vector2(71,67),12,RED)
 	txt(area,Vector2(96,75),27,W,head)
 	txt(clock_text()+"     /     "+("COMBAT" if g.combat else "SANDBOX"),Vector2(98,109),15,M,bold)
@@ -875,7 +1017,7 @@ func hud(full):
 		for a in g.pop.people+g.wanted.units:
 			if a.visible and a.hostile and !a.broken and a.position.distance_squared_to(hero)<4900.:
 				if g.trace(g.camera.position,a.position+Vector3.UP*(5.7 if a.kind=="heli" else 2.25)).is_empty():_foes.append(a)
-	if g.tumble>.2 and !g.staged():
+	if g.tumble>.2 and !g.staged() and !g.helpless:
 		var k=.75+.25*sin(g.seconds*11.)
 		if g.gamepad:hints(Vector2(960,862),30,Color(W,k),[g.pad.map.ascend,"     CATCH YOURSELF"],1,letter)
 		else:center(g.label("ascend").to_upper()+"     CATCH YOURSELF",Vector2(960,862),30,Color(W,k),letter)
@@ -884,7 +1026,7 @@ func hud(full):
 	if g.lift_here:
 		if g.gamepad:hints(Vector2(960,820),24,W,["Lift   /   ",g.pad.map.ascend,"  Up      ",g.pad.map.descend,"  Down"],1,bold)
 		else:center("Lift   /   %s  Up      %s  Down"%[g.label("ascend"),g.label("descend")],Vector2(960,820),24,W,bold)
-	if g.note_time>0.:
+	if g.note_time>0. and !(g.wanted.doom and g.wanted.doom.escaping()):
 		center(g.note,Vector2(960,220 if g.wanted.boss.on else 115),26,Color(W,clampf(g.note_time*3.,0.,1.)),bold)
 	var color=RED if m.focus else W
 	arc(C,9,Color(DK,.55),3.)
@@ -962,7 +1104,8 @@ func draw_bindings(full):
 				if j==m.variants[g.equipped]:kite(spot,3.8,A,true)
 				else:draw_circle(spot,1.65,Color(W,.75),true,-1.,true)
 			var id=m.spell(g.equipped)
-			_cooling(slot,m.wait(id),m.COOLDOWNS.get(id,1.))
+			if m.spent(id):draw_circle(slot,25,Color(DK,.74),true,-1.,true)
+			else:_cooling(slot,m.wait(id),m.COOLDOWNS.get(id,1.))
 		elif action in ["heavy","push"] and !m.host:
 			_cooling(slot,m.recharge.get(action,0.),m.HEAVY_REST if action=="heavy" else m.PUSH_REST)
 		elif action=="blink" and !m.host:
@@ -971,6 +1114,10 @@ func draw_bindings(full):
 			_cooling(slot,m.recharge.get("shield",0.),m.GUARD_REST)
 			if m.guardian and !guided:
 				center("%ds"%ceili(m.guard_left),slot+Vector2.UP*39.,18,A,bold)
+		if g.wanted.doom and g.wanted.doom.locked and !m.host and action in ["heavy","wheel","special"]: # the pylon has them
+			for way in [Vector2(17,17),Vector2(17,-17)]:
+				draw_line(slot-way,slot+way,Color(DK,.9),9.,true)
+				draw_line(slot-way,slot+way,Color("ff2a2a"),5.,true)
 		if g.gamepad:
 			g.pad.draw(self,g.pad.map[action],slot+Vector2(0,44),27.,A if lit or guided else W)
 			slot.x-=70.
@@ -992,7 +1139,7 @@ func draw_bindings(full):
 		draw_circle(p,34.,Color(DK,.84),true,-1.,true)
 		arc(p,33.,A,2.7,-PI*.5,TAU*clampf(m.awake/22.,0.,1.)-PI*.5)
 		marks.draw("awakening",p,23.,A)
-		txt("%ds"%ceili(m.awake),p+Vector2(47,9),25,W,bold)
+		txt("∞" if m.doom_awake else "%ds"%ceili(m.awake),p+Vector2(47,9),25,W,bold)
 
 func _cooling(slot:Vector2,left:float,full:float):
 	if left<=0.:return
@@ -1000,8 +1147,27 @@ func _cooling(slot:Vector2,left:float,full:float):
 	draw_arc(slot,22.5,-PI*.5,TAU*(1.-left/full)-PI*.5,36,A,2.5,true)
 	center(str(ceili(left)),slot+Vector2(0,8),23,W,bold)
 
-func show_releases(index:int):
+func note_thumb()->Rect2:
+	var h:=maxf(48.,NOTE_TRACK.size.y*NOTE_AREA.size.y/(NOTE_AREA.size.y+note_body.limit))
+	var y:=(NOTE_TRACK.size.y-h)*note_body.scroll/note_body.limit
+	return Rect2(NOTE_TRACK.position+Vector2(0,y),Vector2(NOTE_TRACK.size.x,h))
+
+func scroll_to_thumb(y:float):
+	var travel:=NOTE_TRACK.size.y-note_thumb().size.y
+	scroll_notes((y-NOTE_TRACK.position.y-note_drag)*note_body.limit/travel-note_body.scroll)
+
+func scroll_notes(amount:float):
+	note_body.scroll=clampf(note_body.scroll+amount,0.,note_body.limit)
+	note_body.queue_redraw()
+	queue_redraw()
+
+func select_release(index:int):
 	selected_release=index
+	note_drag=-1.
+	note_body.load_notes(RELEASE_NOTES[versions[index]],regular)
+
+func show_releases(index:int):
+	select_release(index)
 	release_start=index-index%RELEASES_PER_PAGE
 	labels=versions.slice(release_start,release_start+RELEASES_PER_PAGE)
 	if release_start>0:labels.append("Newer releases")
@@ -1023,15 +1189,15 @@ func draw_changelog():
 	txt("v"+version,Vector2(693,313),62,W,head)
 	rule(Vector2(698,346),Vector2(1740,346),Color(A,.55))
 	kite(Vector2(1750,346),5,A,true)
-	var y:=413.
-	for note in RELEASE_NOTES[version]:
-		kite(Vector2(704,y-10.),6,A,true)
-		draw_multiline_string(regular,Vector2(738,y),note,HORIZONTAL_ALIGNMENT_LEFT,1000,28,-1,W)
-		y+=regular.get_multiline_string_size(note,HORIZONTAL_ALIGNMENT_LEFT,1000,28).y+29.
+	note_body.position=offset+NOTE_AREA.position*ratio
+	note_body.scale=Vector2.ONE*ratio
+	if note_body.limit>0.:
+		draw_rect(NOTE_TRACK,Color(M,.22))
+		draw_rect(note_thumb(),A)
 	if g.gamepad:
-		hints(Vector2(698,975),21,M,[JOY_BUTTON_DPAD_LEFT," ",JOY_BUTTON_DPAD_RIGHT,"    Browse versions       ",JOY_BUTTON_B,"    Back"])
+		hints(Vector2(698,975),21,M,[JOY_BUTTON_DPAD_LEFT," ",JOY_BUTTON_DPAD_RIGHT,"    Versions      ",JOY_BUTTON_LEFT_SHOULDER," ",JOY_BUTTON_RIGHT_SHOULDER,"    Scroll notes      ",JOY_BUTTON_B,"    Back"])
 	else:
-		txt("Scroll or use the arrow keys to browse versions     /     Esc to go back",Vector2(698,975),21,M)
+		txt("Arrow keys   Versions        Mouse wheel or PgUp / PgDn   Scroll notes        Esc   Back",Vector2(698,975),21,M)
 
 func draw_guide():
 	var m=g.magic
@@ -1166,7 +1332,7 @@ func draw_wheel(full):
 				draw_texture_rect(inset,Rect2(p-Vector2(169,27),Vector2(338,38)),false)
 				for s in [-1.,1.]:kite(p+Vector2(s*171,-8),4.,gold,true)
 			var left=m.wait(id)
-			fit_line(m.TITLES[id]+("" if left<=0. else "   %ds"%ceili(left)),p,322,27 if active else 21,Color(M,.62) if left>0. else (W if active else M),head if active else regular,1)
+			fit_line(m.TITLES[id]+("   Active" if m.spent(id) else "" if left<=0. else "   %ds"%ceili(left)),p,322,27 if active else 21,Color(M,.62) if left>0. or m.spent(id) else (W if active else M),head if active else regular,1)
 		var lines=wrap_tip(m.TIPS[selected])
 		for j in lines.size():
 			fit_line(lines[j],C+Vector2(0,100+j*25),369-j*24,20,soft,regular,1)

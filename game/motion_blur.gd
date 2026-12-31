@@ -1,6 +1,11 @@
 extends CompositorEffect
-## Short shutter over the resolved 3D frame. Keep UI and pause menus sharp.
+## Motion blur over the finished 3D frame. How a pixel moved is worked out from its depth and the last two cameras,
+## which holds for the sky as well. The renderer's own motion picture is only used for things that move by themselves:
+## it leaves the sky out, and it is wrong for a frame whenever the street's props change places in their lists.
+## Wanda stays sharp, along with what is close around her. The HUD and the menus are drawn later.
 ## Each sample reads an immutable snapshot so parallel pixels can't race.
+const EXPOSURE:=.0075   # seconds the shutter is open
+const LONGEST:=.034     # of the picture's height
 var rd:RenderingDevice
 var shader:=RID()
 var pipeline:=RID()
@@ -8,7 +13,12 @@ var sampler:=RID()
 var dispatches:=0
 var blocked:=false
 var playing:=false
-var shutter:=.285
+var shutter:=.45        # share of the frame the shutter is open
+var feet:=Vector3.ZERO  # who stays sharp
+var head:=Vector3.UP
+var _was:=Transform3D.IDENTITY
+var _lens:=Projection.IDENTITY
+var _frame:=-9
 const COMPUTE:="""
 #version 450
 layout(local_size_x=8,local_size_y=8) in;
@@ -16,29 +26,49 @@ layout(set=0,binding=0) uniform sampler2D source;
 layout(set=0,binding=1) uniform sampler2D velocity;
 layout(set=0,binding=2) uniform sampler2D depth;
 layout(rgba16f,set=0,binding=3) uniform writeonly image2D output_color;
-layout(push_constant,std430) uniform Params {vec2 inv_size; float shutter; float limit_px;} p;
+// back: from this picture to the last one. low and high: her feet and head as the camera sees them, w: reach, shutter.
+layout(push_constant,std430) uniform Params {mat4 back; vec4 low; vec4 high; vec4 lens; float longest; float pad0; float pad1; float pad2;} p;
+vec3 seen(vec2 uv,float z) { // where a pixel is, as the camera sees it
+	float far=p.lens.w/max(z+p.lens.z,1e-7);
+	return vec3((uv*2.-1.)*far/p.lens.xy,-far);
+}
+float outside(vec3 at) { // 0 on her, 1 a little away from her
+	vec3 along=p.high.xyz-p.low.xyz;
+	float t=clamp(dot(at-p.low.xyz,along)/max(dot(along,along),.001),0.,1.);
+	return smoothstep(.92,1.,distance(at,p.low.xyz+along*t)/p.low.w);
+}
 void main() {
-	ivec2 xy=ivec2(gl_GlobalInvocationID.xy);
-	if(any(greaterThanEqual(xy,imageSize(output_color)))) return;
+	ivec2 xy=ivec2(gl_GlobalInvocationID.xy),size=imageSize(output_color);
+	if(any(greaterThanEqual(xy,size))) return;
 	vec4 center=texelFetch(source,xy,0);
-	if(p.shutter<0.) { imageStore(output_color,xy,center); return; }
-	vec2 v=texelFetch(velocity,xy,0).xy;
-	float travel=length(v/p.inv_size);
-	// Drop jitter, invalid vectors and discontinuous motion (a cut or respawn).
-	if(!(travel>1.4) || travel*p.inv_size.y>.20) { imageStore(output_color,xy,center); return; }
-	float reach=min(p.limit_px,(travel-1.4)*p.shutter*.5);
-	if(reach<.27) { imageStore(output_color,xy,center); return; }
-	vec2 step_uv=v*(reach/travel);
-	vec2 uv=(vec2(xy)+.5)*p.inv_size;
+	float open=p.high.w;
+	if(open<=0.) { imageStore(output_color,xy,center); return; }
+	vec2 px=vec2(size),uv=(vec2(xy)+.5)/px;
 	float z=texelFetch(depth,xy,0).r;
-	vec3 sum=center.rgb*2.5;
-	float weight=2.5;
-	for(int i=0;i<4;i++){
-		float x=float(i)*.6666667-1.;
-		vec2 q=uv+step_uv*x;
-		float d=textureLod(depth,q,0.).r;
-		float w=(1.-.42*abs(x))*(1.-smoothstep(.035,.19,abs(d-z)/max(z,.0001)));
-		sum+=textureLod(source,q,0.).rgb*w;
+	vec4 then=p.back*vec4(uv*2.-1.,z,1.);
+	vec2 v=then.w>.00001?uv-(then.xy/then.w*.5+.5):vec2(0.);
+	vec2 own=texelFetch(velocity,xy,0).xy;
+	if(z>0. && own.x>-.9 && length((own-v)*px)<.03*px.y) v=own;
+	float keep=outside(seen(uv,z));
+	// what glows close around her has no depth of its own, so the blur fades out toward her on the picture too
+	vec2 a=p.low.xy*p.lens.xy/max(-p.low.z,.1),b=p.high.xy*p.lens.xy/max(-p.high.z,.1);
+	vec2 wide=vec2(px.x/px.y,1.),q=(uv*2.-1.)*wide; a*=wide; b*=wide;
+	vec2 ab=b-a;
+	float tall=max(length(ab),p.low.w*abs(p.lens.y)/max(-p.low.z,.1));
+	float gap=distance(q,a+ab*clamp(dot(q-a,ab)/max(dot(ab,ab),.0001),0.,1.))/tall;
+	keep*=p.low.z<-.2?mix(.12,1.,smoothstep(.3,1.5,gap)):1.;
+	vec2 streak=v*px*open*keep;
+	float reach=length(streak);
+	if(!(reach>.8)) { imageStore(output_color,xy,center); return; }
+	streak*=min(1.,p.longest*px.y/reach)/px;
+	float grain=fract(52.9829189*fract(dot(vec2(xy),vec2(.06711056,.00583715))));
+	vec3 sum=center.rgb;
+	float weight=1.;
+	for(int i=0;i<10;i++){
+		vec2 at=uv+streak*((float(i)+grain)/10.-.5);
+		if(any(lessThan(at,vec2(0.)))||any(greaterThan(at,vec2(1.)))) continue;
+		float w=outside(seen(at,textureLod(depth,at,0.).r)); // nothing of her is dragged across the street
+		sum+=min(textureLod(source,at,0.).rgb,vec3(12.))*w;
 		weight+=w;
 	}
 	imageStore(output_color,xy,vec4(sum/weight,center.a));
@@ -93,14 +123,31 @@ func _render_callback(_kind:int,data:RenderData):
 	var motion:=buf.get_velocity_layer(0)
 	var depth:=buf.get_depth_layer(0)
 	if !dst.is_valid() or !motion.is_valid() or !depth.is_valid():return
+	var scene:=data.get_render_scene_data()
+	var cam:=scene.get_cam_transform()
+	var lens:=scene.get_cam_projection() # already turned and reversed the way the depth picture is
+	var back:=_lens*Projection(_was.affine_inverse()*cam)*lens.inverse()
+	var now:=Engine.get_frames_drawn()
+	# after a pause, a cut or a blink there is no motion to show
+	var fresh:=now-_frame>2 or cam.origin.distance_to(_was.origin)>9. or cam.basis.z.dot(_was.basis.z)<.8
+	_was=cam
+	_lens=lens
+	_frame=now
+	if fresh:return
+	var push:=PackedFloat32Array()
+	for k in 4:push.append_array([back[k].x,back[k].y,back[k].z,back[k].w])
+	var low:=cam.affine_inverse()*feet
+	var high:=cam.affine_inverse()*head
+	push.append_array([low.x,low.y,low.z,.82,high.x,high.y,high.z,shutter,lens[0].x,lens[1].y,lens[2].z,lens[3].z,LONGEST,0.,0.,0.])
 	var usage:=RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT|RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
 	var source:=buf.create_texture(&"short_shutter",&"opaque",RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,usage,RenderingDevice.TEXTURE_SAMPLES_1,size,1,1,true,false)
 	# Godot can sample the resolved image but does not grant copy-source usage.
 	# Dispatch from scene into scratch, then resolve scratch back to scene.
-	_dispatch(dst,motion,depth,source,size,shutter)
-	_dispatch(source,motion,depth,dst,size,-1.)
+	_dispatch(dst,motion,depth,source,size,push)
+	push[23]=0.
+	_dispatch(source,motion,depth,dst,size,push)
 	dispatches+=1
-func _dispatch(source:RID,motion:RID,depth:RID,dst:RID,size:Vector2i,amount:float):
+func _dispatch(source:RID,motion:RID,depth:RID,dst:RID,size:Vector2i,values:PackedFloat32Array):
 	var uniforms:Array[RDUniform]=[]
 	for id in [source,motion,depth,dst]:
 		var u:=RDUniform.new()
@@ -112,11 +159,11 @@ func _dispatch(source:RID,motion:RID,depth:RID,dst:RID,size:Vector2i,amount:floa
 		u.add_id(id)
 		uniforms.append(u)
 	var set_id:=UniformSetCacheRD.get_cache(shader,0,uniforms)
-	var push:=PackedFloat32Array([1./size.x,1./size.y,amount,4.5*size.y/1080.]).to_byte_array()
+	var push:=values.to_byte_array()
 	var list:=rd.compute_list_begin()
 	rd.compute_list_bind_compute_pipeline(list,pipeline)
 	rd.compute_list_bind_uniform_set(list,set_id,0)
-	rd.compute_list_set_push_constant(list,push,16)
+	rd.compute_list_set_push_constant(list,push,push.size())
 	rd.compute_list_dispatch(list,ceili(size.x/8.),ceili(size.y/8.),1)
 	rd.compute_list_end()
 

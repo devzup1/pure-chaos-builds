@@ -22,8 +22,8 @@ namespace PureChaos
         private void AddUpdateControls()
         {
             managedByItch = Environment.GetEnvironmentVariable("ITCHIO_APP") == "1";
-            updates = AddButton("Updates", 604, 446, 154, 44, false);
-            cancel = AddButton("Cancel", 604, 446, 154, 44, false);
+            updates = AddButton("Updates", 604, 446, 97, 44, false);
+            cancel = AddButton("Cancel", 604, 446, 97, 44, false);
             cancel.Visible = false;
             cancel.Click += delegate
             {
@@ -75,9 +75,17 @@ namespace PureChaos
         private void ShowUpdated()
         {
             updateStatus.Text = "Updated to " + version;
+            OpenChangelog(true);
+        }
+
+        private void OpenChangelog(bool updated)
+        {
+            if (pending != null) return;
             string notes = ChangelogPage.ReadNotes(Program.Root, version);
             if (notes.Length > 0)
-                ShowPage(new ChangelogPage(scale, version, notes, ReturnHome, Play));
+                ShowPage(new ChangelogPage(scale, version, notes, ReturnHome, Play, updated));
+            else if (!updated)
+                updateStatus.Text = "Release notes are missing from Read me.txt.";
         }
 
         private void Busy(bool active)

@@ -26,7 +26,7 @@ func reset():
 
 ## Called before she is moved. Returns her velocity, with the kick on the first step.
 func steer(direction:Vector3,boost:bool,v:Vector3)->Vector3:
-	var go:bool=boost and g.flying and g.magic.awake>0. and !g.magic.host and !g.sea.under and direction.length()>.5
+	var go:bool=!g.magic.doom_awake and boost and g.flying and g.magic.awake>0. and !g.magic.host and !g.sea.under and direction.length()>.5
 	if go and !on:
 		on=true
 		_last=g.magic.mana()

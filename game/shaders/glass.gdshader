@@ -7,7 +7,10 @@ varying flat vec3 tint;
 varying flat float seed;
 varying flat vec4 prm; // width, height, window style + 1 (0 = frameless), original pane seed
 varying vec2 at;
+instance uniform float outage = 0.;
+varying flat float supply;
 void vertex() {
+	supply = step(.001,COLOR.a) * (1.-outage);
 	// Keep the crossbars and distant room lights on a tilted pane.
 	vec3 offset = VERTEX - MODEL_MATRIX[3].xyz;
 	vec3 x = MODEL_MATRIX[0].xyz, y = MODEL_MATRIX[1].xyz;
@@ -29,6 +32,7 @@ void fragment() {
 	SPECULAR = .85;
 	EMISSION = far * mix(vec3(.05, .055, .06), vec3(1.0, .78, .5) * .75 * room, dusk);
 	ALPHA = mix(mix(.12, .62, f), .97, far);
+	EMISSION *= supply;
 	if (prm.z > .5) { // the same bars the facade shader draws, so opening a storey does not change its windows
 		vec2 px = fwidth(at), hm = prm.xy * .5;
 		int si = int(prm.z - .5);

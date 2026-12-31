@@ -3,6 +3,7 @@ extends RefCounted
 ## the last two updates, so motion is even at any frame rate. Before the next update everything goes back to where the
 ## game left it, so no rule of the game ever sees these places.
 const JUMP:=5.          # metres in one update. Further, and it was put somewhere else: no gliding there
+const FILM:=70.          # the same in a filmed scene, where only a cut puts anything somewhere else
 const TURN:=.82         # the camera turning by more than this cosine in one update is a cut
 const NEAR:=4.          # effects this near to her move with her, further than FAR they stay in the world
 const FAR:=13.
@@ -84,6 +85,9 @@ func mark():
 		list.append_array([boss.banner,boss.wall])
 	list.append_array(g.wanted.units)
 	for e in g.magic.arts.echoes:list.append(e.node)
+	var film:bool=g.wanted.boss.filming()
+	if film:list.append_array(g.fx.auras.values())
+	var jump:=FILM if film else JUMP
 	var kept:={}
 	for n in list:
 		if !is_instance_valid(n):continue
@@ -91,7 +95,7 @@ func mark():
 		var m:Array=_moving.get(n,[t,t,t,false])
 		m[0]=m[1]
 		m[1]=t
-		if !m[3] or m[0].origin.distance_squared_to(t.origin)>JUMP*JUMP:m[0]=t
+		if !m[3] or m[0].origin.distance_squared_to(t.origin)>jump*jump or (film and cut):m[0]=t
 		m[2]=t
 		m[3]=n.visible
 		kept[n]=m
@@ -153,14 +157,22 @@ func _effects():
 	if host:
 		at=host.between(street).origin
 		slip=at-host.position
+	var wide:=1. # a scene is filmed from further off
+	var boss=g.wanted.boss
+	if boss.filming() and _moving.has(boss.unit):
+		var his:Vector3=boss.unit.position-_moving[boss.unit][1].origin
+		if his.length_squared()>slip.length_squared():
+			slip=his
+			at=boss.unit.position
+			wide=9.
 	at-=slip-Vector3.UP
 	RenderingServer.global_shader_parameter_set("slip",Vector4(slip.x,slip.y,slip.z,0.))
-	RenderingServer.global_shader_parameter_set("slip_at",Vector4(at.x,at.y,at.z,0.))
+	RenderingServer.global_shader_parameter_set("slip_at",Vector4(at.x,at.y,at.z,wide))
 	for pool in [fx.sparks,fx.puffs]:pool.look.set_shader_parameter("now",fx.time-(1.-part)*fx.pace)
 	if slip.length_squared()<.000004:return
 	for o in fx.lights+fx.auras.values():
-		if !o.visible:continue
-		var w:=1.-smoothstep(NEAR,FAR,o.position.distance_to(at))
+		if !o.visible or _moving.has(o):continue
+		var w:=1.-smoothstep(NEAR*wide,FAR*wide,o.position.distance_to(at))
 		if w<=0.:continue
 		_carried.append([o,o.position])
 		o.position+=slip*w

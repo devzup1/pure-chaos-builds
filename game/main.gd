@@ -19,6 +19,7 @@ var lens=CameraAttributesPractical.new()
 var title_stage
 var lighting=preload("res://atmosphere.gd").new()
 var sound=preload("res://sound.gd").new()
+const FAST_FLIGHT:=52.0
 var city
 var pop
 var wanted
@@ -35,6 +36,7 @@ var page="title"
 var previous_page="title"
 var skin_index=6
 var combat=false
+var doom_selected=false
 var flying=false
 var cinematic_view=false
 var cinematics=true
@@ -46,6 +48,7 @@ var quality=2
 var motion_blur:=true
 var view_angle:=62.          # field of view, top to bottom, in degrees
 var shutter=preload("res://motion_blur.gd").new()
+var shade=preload("res://contact_shade.gd").new() # before the shutter, so the blur takes it along
 var _waiting_for_dlss:=false
 var _applied_quality:=-1
 var upscaler=0      # Upscaling.NAMES
@@ -104,6 +107,8 @@ var testing=false
 var tumble=-1.      # seconds since a blow threw her; below zero she has control
 var downed=0.       # seconds left on the ground
 var caught=false    # held by something bigger
+var piercing:=false # and flies through walls, floors and roofs on the way
+var helpless:=false # thrown so hard that she cannot catch herself: ends on solid ground
 const DOWNED=1.75
 const DEFEAT_SETTLE=.72 # time for the landing pose before the game over screen
 var audit=null
@@ -213,6 +218,7 @@ func _ready():
 	key_light.light_color=Color("ffead8")
 	_read_preferences()
 	rays.setup(self)
+	shade.setup(self)
 	shutter.setup(self)
 	apply_settings()
 	set_hour(config.get_value("world","hour",15.5))
@@ -341,7 +347,8 @@ func apply_settings():
 		if sky_works.g:sky_works.set_quality(quality)
 		city.chip_limit=[180,320,520,700][quality]
 	rays.switch(ray_tracing)
-	lighting.env.ssao_enabled=quality>=2 and !rays.enabled
+	shade.enabled=quality>=2 and shade.rd!=null and !rays.enabled
+	lighting.env.ssao_enabled=false # contact_shade.gd does this, indoors as well
 	_apply_upscaling()
 	shutter.enabled=motion_blur and shutter.rd!=null
 	if testing:return
@@ -403,10 +410,10 @@ func switch_page(next:String):
 	page=next
 	shutter.playing=page=="play"
 	frame_watch.reset()
-	preview=page=="title" or page=="looks" or (page in ["options","keys","guide","changelog"] and previous_page=="title")
+	preview=page in ["title","boss_select","looks"] or (page in ["options","keys","guide","changelog"] and previous_page=="title")
 	if !testing:Input.mouse_mode=Input.MOUSE_MODE_CAPTURED if page=="play" else Input.MOUSE_MODE_VISIBLE
 	ui.enter_page()
-	if page in ["title","changelog"]:
+	if page in ["title","boss_select","changelog"]:
 		if not title_stage:
 			title_stage=preload("res://title_stage.gd").new()
 			add_child(title_stage)
@@ -488,6 +495,7 @@ func restart(home=false):
 	magic.reset_arts()
 	save()
 	if !home:
+		get_tree().set_meta("doom_selected",doom_selected)
 		get_tree().set_meta("resume",combat)
 	get_tree().reload_current_scene()
 
@@ -507,6 +515,7 @@ func shutdown():
 	get_tree().quit()
 
 func _open_wheel():
+	if wanted.doom and wanted.doom.locked:return
 	if magic.charging or magic.host or magic.cinema>0.:return
 	push_time=-1.
 	blink_time=-1.
@@ -626,6 +635,7 @@ func _input(e):
 	if magic.charging and e.is_action_released("pc_"+magic.hold_action):
 		magic.release()
 		return
+	if wanted.doom and wanted.doom.locked and e.is_action_pressed("pc_wheel"):return
 	if e.is_action_pressed("pc_wheel"):
 		_open_wheel()
 		return
@@ -815,9 +825,10 @@ func harm(amount:float,point:Vector3,push:=Vector3.ZERO)->bool:
 	elif push!=Vector3.ZERO and !magic.host:body.velocity+=push
 	return true
 
-func _defeat(push:Vector3):
+func _defeat(push:Vector3,disintegrated:=false):
 	if caught:wanted.boss._let_go(Vector3.ZERO)
 	magic.unhost()
+	magic.doom_awake=false
 	magic.awake=0.
 	magic.cinema=0.
 	magic.cast=-1
@@ -825,6 +836,13 @@ func _defeat(push:Vector3):
 	lift_here=null
 	looking=false
 	wanted.shells.clear()
+	if disintegrated:
+		hero.visible=false
+		flying=false
+		body.velocity=Vector3.ZERO
+		steady()
+		switch_page("game_over")
+		return
 	var velocity:Vector3=push if push.length()>=15. else (body.velocity+push).limit_length(18.)
 	_start_fall(velocity)
 
@@ -846,12 +864,14 @@ func _start_fall(push:Vector3):
 		facing=atan2(push.x,push.z)
 		hero.rotation.y=facing
 	hero.toss(push.length())
+	fx.shake(clampf(push.length()*.022,.35,.8))
 	fx.wave(body.position+Vector3.UP,3.4,fx.LILAC,.35)
 	sound.cue("whoosh",body.position,.8,.75)
 
 ## She catches herself in the air.
 func recover():
 	tumble=-1.
+	helpless=false
 	downed=0.
 	flying=true
 	coasting=false
@@ -869,6 +889,7 @@ func steady():
 	tumble=-1.
 	downed=0.
 	caught=false
+	helpless=false
 	hero.settle()
 
 ## After both skeletons are posed, solve the whole-body rotation around
@@ -902,7 +923,7 @@ func _reel(dt):
 	var v=body.velocity
 	if tumble>=0.:
 		tumble+=dt
-		if life>0. and ((jump and tumble>.2) or sea.under or tumble>9.):
+		if life>0. and ((jump and tumble>.2 and !helpless) or sea.under or tumble>9.):
 			recover()
 			return
 		v*=exp(-dt*.12)
@@ -923,6 +944,7 @@ func _reel(dt):
 	if tumble>=0. and (tumble>.12 or life==0.) and landed:
 		var hard=clampf(v.length()/40.,.3,1.)
 		tumble=-1.
+		helpless=false
 		downed=DEFEAT_SETTLE if life==0. else DOWNED
 		coasting=false
 		if life==0.:body.velocity=Vector3.ZERO
@@ -988,7 +1010,7 @@ func _turn_hero(dt,axes,direction):
 
 func movement(dt):
 	if wanted.boss.busy():
-		body.velocity=Vector3.ZERO
+		body.velocity=wanted.doom.coast if wanted.doom else Vector3.ZERO
 		hero.global_position=body.position
 		return
 	var axes=(Input.get_vector("pc_left","pc_right","pc_forward","pc_back")+stick(false)).limit_length()
@@ -999,7 +1021,7 @@ func movement(dt):
 	if reeling():
 		_reel(dt)
 		return
-	if Loading.up or staged():axes=Vector2.ZERO # no walking off the roof before the player can see it
+	if Loading.up or staged() or magic.awakening.on:axes=Vector2.ZERO # no walking off the roof before the player can see it
 	var speed=Input.is_action_pressed("pc_boost") and (ls_time<0. or ls_time>=.2 or flying)
 	var rising=!wheel_button_lock and Input.is_action_pressed("pc_ascend")
 	var sinking=!wheel_button_lock and Input.is_action_pressed("pc_descend")
@@ -1026,7 +1048,8 @@ func movement(dt):
 		var forward=Basis(Vector3.RIGHT,travel_pitch if looking else pitch)*Vector3(0,0,axes.y)
 		direction=turn*(forward+Vector3(axes.x,float(rising)-float(sinking),0)).limit_length(1.)
 		v=magic.rush.steer(direction,speed,v)
-		var target_speed=magic.rush.TOP if magic.rush.on else (52. if speed else 16.)*(1.37 if magic.awake>0 else 1.)*(.55 if sea.under else 1.)
+		var target_speed=magic.rush.TOP if magic.rush.on else (FAST_FLIGHT if speed else 16.)*(1.37 if magic.awake>0 and !magic.doom_awake else 1.)*(.55 if sea.under else 1.)
+		if wanted.doom and wanted.doom.locked:target_speed*=.5
 		var desired=direction*target_speed
 		if flight_time<.43 and !sinking:desired.y=maxf(desired.y,(.43-flight_time)*14.)
 		v=v.lerp(desired,1.-exp(-dt*(5.7 if direction.length()>.12 else 8.4)))
@@ -1054,6 +1077,7 @@ func movement(dt):
 		var beat=int(hero.motion.gait*2.)
 		if beat!=foot and grounded and axes.length()>.23:
 			sound.cue("wanda_indoor" if sound.indoor>.37 else "wanda_step",body.position,.55 if speed else (.29 if walking else .41),1.08 if speed else (.94 if walking else 1.))
+			city.prints.step(body.position+direction*(.24 if speed else .16),direction,1. if beat%2 else -1.,.27*HERO_SCALE)
 		foot=beat
 	_turn_hero(dt,axes,direction)
 	v=contacts.move(self,dt,v,direction,speed,sinking)
@@ -1158,6 +1182,26 @@ func menu_position(dt):
 	rim.light_energy=3.2
 	key_light.light_energy=2.25
 
+var _step_clock:=0.  # runs with her strides, with the air she flies through, or with a fall
+var _pace_view:=0.   # how much each of them moves the lens
+var _air_view:=0.
+var _reel_view:=0.
+var _roll:=0.
+## The lens is carried, not bolted on: it nods with her strides, drifts in flight, and is thrown about when a blow
+## knocks her out of the air. It shifts and rolls but does not turn, so her aim stays where it was.
+func _wobble(dt:float,b:Basis)->Vector3:
+	var speed:float=body.velocity.length()
+	var calm:bool=magic.host!=null or magic.cinema>0. or caught or life<=0.
+	var run:bool=!calm and !flying and tumble<0. and downed<=0. and body.is_on_floor()
+	_pace_view=lerpf(_pace_view,smoothstep(2.,9.,speed) if run else 0.,1.-exp(-dt*7.))
+	_air_view=lerpf(_air_view,.35+.65*smoothstep(8.,60.,speed) if flying and !calm else 0.,1.-exp(-dt*3.))
+	_reel_view=lerpf(_reel_view,(1. if tumble>=0. else .3) if (tumble>=0. or downed>0.) and life>0. and !caught and magic.cinema<=0. else 0.,1.-exp(-dt*(11. if tumble>=0. else 4.)))
+	_step_clock+=dt*(lerpf(12.,17.,smoothstep(6.,18.,speed)) if run else 13. if tumble>=0. else lerpf(2.2,7.5,smoothstep(10.,60.,speed)))
+	var t:=_step_clock
+	_roll=shake*(.0055*_pace_view*sin(t*.5)+.0075*_air_view*(sin(t*.61)+.5*sin(t*1.13+2.))+.085*_reel_view*(sin(t*.71)+.35*sin(t*1.37+1.)))
+	return shake*(b.y*(.03*_pace_view*absf(sin(t*.5))+.035*_air_view*sin(t*.73+1.)+.2*_reel_view*sin(t*.93))
+		+b.x*(.018*_pace_view*sin(t*.5)+.04*_air_view*sin(t*.47)+.24*_reel_view*sin(t*.67+2.)))
+
 func camera_tick(dt:float,snap=false):
 	glide.view=[]
 	for scene in [magic.blast,wanted.boss]:
@@ -1165,6 +1209,12 @@ func camera_tick(dt:float,snap=false):
 		lens.dof_blur_far_enabled=false
 		_punched=0.
 		scene.film(camera)
+		return
+	if magic.awakening.on and magic.cinema>0.:
+		lens.dof_blur_far_enabled=quality>=2 and magic.awakening.time()<1.
+		lens.dof_blur_far_distance=2.2
+		_punched=0.
+		magic.awakening.film(camera)
 		return
 	snap=snap or camera_cut
 	camera_cut=false
@@ -1216,6 +1266,7 @@ func camera_tick(dt:float,snap=false):
 		target=pivot-b.z*2.
 	if shake>0. and fx.kick>.001:
 		next+=Vector3(randfn(0.,1.),randfn(0.,1.),0.)*fx.kick*shake*.34
+	next+=_wobble(dt,b)
 	camera.global_position=next
 	if next.distance_squared_to(target)>.0001:
 		if blend<.001:camera.global_basis=b
@@ -1224,6 +1275,9 @@ func camera_tick(dt:float,snap=false):
 	_punched=0. if snap else punch
 	if magic.warp>0.:camera.rotate_object_local(Vector3.BACK,sin(seconds*2.7)*.034*minf(1.,magic.warp))
 	if cinematic_view:camera.rotate_object_local(Vector3.BACK,.038*sin(seconds*.5))
+	camera.rotate_object_local(Vector3.BACK,_roll)
+	if _reel_view>.001:camera.rotate_object_local(Vector3.RIGHT,_reel_view*shake*.035*sin(_step_clock*.83+1.))
+	fx.sway(camera,shake)
 	var along:Basis=b.transposed()
 	if magic.cinema<=0. and !caught:glide.view=[pivot,along*(camera.global_position-pivot),(along*camera.global_basis).orthonormalized()]
 
@@ -1245,8 +1299,9 @@ var battle_lod:=0. # Small visual concessions for overlapping powers and intensi
 var street_dt:=0. # how far the crowd and the rubble are behind
 func _process(delta):
 	if _waiting_for_dlss:_apply_upscaling()
-	shutter.shutter=clampf(.00315/maxf(.001,delta),.155,.56)
+	shutter.shutter=clampf(shutter.EXPOSURE/maxf(.001,delta),.2,.95)
 	if !ready_for_input:return
+	_keep_sharp.call_deferred()
 	if page!="play":
 		pop.part=1.
 		city.kit.part=1.
@@ -1281,6 +1336,13 @@ func _process(delta):
 			frame_watch.cpu+=elapsed
 		frame_watch.present(self,Time.get_ticks_usec())
 
+## Whoever is played stays out of the motion blur, where this picture shows her.
+func _keep_sharp():
+	var who:Node3D=wanted.doom.unit if wanted.doom and wanted.doom.filming() and wanted.doom.scene in ["warning","impact"] and wanted.doom.unit.visible else magic.host if magic.host else hero
+	var t:=who.global_transform
+	shutter.feet=t*Vector3(0.,.35,0.)
+	shutter.head=t*Vector3(0.,1.45,0.)
+
 ## The right stick turns the view, a little for every picture.
 func _look(dt:float):
 	if life<=0. or !gamepad or wheel or wheel_stick_lock or magic.cinema>0.:return
@@ -1299,13 +1361,15 @@ func _update(delta):
 	if get_tree().has_meta("resume"):
 		var battle=get_tree().get_meta("resume")
 		get_tree().remove_meta("resume")
+		doom_selected=get_tree().get_meta("doom_selected",false)
+		get_tree().remove_meta("doom_selected")
 		new_game(battle)
 	var real_dt=minf(delta,.05)
 	seconds+=real_dt
 	if page=="play" and life==0. and tumble<0. and downed<=0.:switch_page("game_over")
 	if page!="play":
 		fx.blind=false
-		if page in ["title","changelog"]:
+		if page in ["title","boss_select","changelog"]:
 			title_stage.tick(self,real_dt)
 		elif preview:
 			fx.start(real_dt)
@@ -1327,7 +1391,7 @@ func _update(delta):
 		sound.tick(self,real_dt)
 		return
 	var tick_start=Time.get_ticks_usec()
-	var dt=real_dt*(.11 if wheel else (magic.blast.pace() if magic.blast.busy() else wanted.boss.pace() if wanted.boss.busy() else (.36 if magic.cinema>0 else 1.)))
+	var dt=real_dt*(.11 if wheel else (magic.blast.pace() if magic.blast.busy() else wanted.boss.pace() if wanted.boss.busy() else ((magic.awakening.pace() if magic.awakening.on else .36) if magic.cinema>0 else 1.)))
 	if freeze>0.:
 		freeze-=real_dt
 		dt*=.08
@@ -1382,7 +1446,8 @@ func _update(delta):
 	var t_hero=Time.get_ticks_usec()
 	var act=wanted.boss.hero_cast() if wanted.boss.beaming() else [magic.cast,magic.phase]
 	hero.animate(dt,hero.global_basis.orthonormalized().transposed()*body.velocity,flying,body.is_on_floor(),gaze_pitch,act[0],act[1],magic.charging,magic.guardian,magic.awake>0.,_dive_clearance())
-	fx.hands(hero,dt,magic.charge+(.56 if magic.cast>=0 else 0.),flying,body.velocity.length(),magic.awake>0.,magic.guardian)
+	if hero.visible and (!wanted.doom or !wanted.doom.locked or magic.cast==0):
+		fx.hands(hero,dt,magic.charge+(.56 if magic.cast>=0 else 0.),flying,body.velocity.length(),magic.awake>0.,magic.guardian)
 	if dash_time>0.:
 		for i in 5:fx.mote(dash_from.lerp(dash_to,randf()),Vector3.UP*randf_range(.25,1.3),.47,.46)
 	var here=magic.blast.at if magic.blast.busy() else magic.host.position if magic.host else body.position # the street stays awake until the scene is over
@@ -1390,14 +1455,14 @@ func _update(delta):
 	if life>0.:wanted.sense(dt,here)
 	street_dt+=dt
 	if once:pop.tick(street_dt,here,combat)
-	if life>0.:wanted.step(dt,here)
+	if life>0.:wanted.step(real_dt if wanted.doom and wanted.doom.escaping() else dt,here)
 	var t_city=Time.get_ticks_usec()
 	if once:
 		city.tick(street_dt,here)
 		street_dt=0.
 	var t_draw=Time.get_ticks_usec()
 	if life==0.:pitch=lerpf(pitch,-.65,1.-exp(-dt*5.))
-	camera_tick(real_dt)
+	if page!="game_over":camera_tick(real_dt)
 	sea.tick(dt)
 	shock.tick(dt,magic.rush.heat,body.velocity)
 	if Engine.get_physics_frames()%2==0 and !fx.blind:magic.probe()
@@ -1405,5 +1470,6 @@ func _update(delta):
 	fx.finish()
 	sound.tick(self,real_dt,dt/maxf(real_dt,.001))
 	if day_cycle:pass_time(real_dt)
-	lighting.tick(dt,1. if magic.storm>0. or magic.awake>0. or magic.warp>0. else 0.,fx.pulse,magic.awake>0.,camera.global_position.y)
+	var sky_awake=magic.awake>0. and !magic.doom_awake
+	lighting.tick(dt,1. if magic.storm>0. or sky_awake or magic.warp>0. else 0.,fx.pulse,sky_awake,camera.global_position.y)
 	frame_watch.tick(tick_start,t_magic,t_hero,t_crowd,t_city,t_draw,Time.get_ticks_usec())

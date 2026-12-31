@@ -16,11 +16,16 @@ const CHARGE:=56.            # metres per second, through whatever stands in bet
 const AWAY:=9                # world_hold while it is not here, so no spell can touch it
 const FLAT:=Vector3(1.,0.,1.)
 const BULK:=1.15             # his size against the model as it was animated
+const SKIN:=.62 # from the middle of his chest to the skin
 const CORE:=Vector3(0.,2.5*BULK,0.)
 const REVEAL:=5.9            # Banner is gone and the music hits
 const SMASH:=3.04            # the fists land, on the second word
 const SMASH_REACH:=38.
 const TRACK:=8.              # metres per second he can bend a jump towards her
+const PUNCH_BEAT:=Rig.BEATS.punch[0]
+const PUNCH_START:=.34
+const PUNCH_END:=.54
+const PUNCH_RADIUS:=1.45 # fist and player collision radii combined
 const ROAR:=8.55             # the roar begins
 const CLAP:=13.05            # the palms meet
 const ARRIVE:=15.8
@@ -573,6 +578,8 @@ func tick(dt:float):
 	if busy():g.magic.cinema=maxf(.01,(ARRIVE if scene=="arrive" else END)-time)
 	rig.aloft=!grounded and scene==""
 	rig.animate(dt*quick)
+	if state=="leap" and rig.clip=="punch" and plan.has("swung") and not plan.has("contact"):
+		_air_punch()
 	if holding:_grip()
 
 func _go(next:String,data:={}):
@@ -593,7 +600,7 @@ func _walk(dt:float,way:Vector3,speed:float)->bool:
 	if way!=Vector3.ZERO:
 		for up in [1.1,3.4]:
 			var hit:Dictionary=g.trace(unit.position+Vector3.UP*up,unit.position+Vector3.UP*up+way*(1.7+speed*dt))
-			if hit:
+			if hit and hit.normal*FLAT:
 				free=false
 				move=move.slide((hit.normal*FLAT).normalized())
 				break
@@ -639,6 +646,7 @@ func _stomp(left:bool):
 	var at:Vector3=(rig._tip(4 if left else 9)*FLAT)+Vector3.UP*(unit.position.y+.12)
 	g.fx.wave(at,8.5,GAMMA,.42)
 	g.fx.dust(at,2.4,4)
+	g.city.prints.step(at,vel,-1. if left else 1.,.62)
 	g.sound.cue("rumble",at,.62,1.05)
 	g.sound.cue("masonry",at,.4,.7)
 	var near:float=at.distance_to(g.camera.global_position)
@@ -651,6 +659,7 @@ func _tread(left:bool):
 	if !on or !unit.visible:return
 	var at:Vector3=(rig._tip(4 if left else 9)*FLAT)+Vector3.UP*(unit.position.y+.08)
 	g.fx.dust(at,.8,2)
+	g.city.prints.step(at,vel,-1. if left else 1.,.62)
 	g.sound.cue("land",at,.42,.62)
 	_shake(at,.03,26.)
 
@@ -1018,7 +1027,8 @@ func _missiles(dt:float):
 		var b:Vector3=a+r[1]*dt
 		var hit:Dictionary=g.trace(a,b)
 		n.position=b
-		n.rotate(r[1].cross(Vector3.UP).normalized(),-dt*5.)
+		var axis:Vector3=r[1].cross(Vector3.UP).normalized()
+		if axis:n.rotate(axis,-dt*5.) # dropped straight down it does not roll
 		g.fx.puff(b,Vector3.ZERO,.5,.7,Color(.55,.52,.48),.4)
 		g.fx.flash(b,2.2,GAMMA,.35)
 		var near:=Geometry3D.get_closest_point_to_segment(chest,a,b)
@@ -1107,11 +1117,18 @@ func _leap(dt:float):
 	_face(dt,unit.position+vel if plan.has("wall") or plan.has("shore") else chest,6.)
 	var reach:float=core().distance_to(chest)
 	if plan.has("hit"):
-		if plan.hit=="punch" and clock>.16 and !plan.has("swung") and (reach<vel.length()*.42+2.5 or plan.left<.4):
+		if plan.hit=="punch" and !plan.has("swung") and plan.left<=PUNCH_BEAT:
+			# Start the windup in time for the fist to arrive with the jump,
+			# including short, steep jumps and a launch from a wall.
 			plan.swung=true
 			rig.play("punch")
+			plan.palm=rig.palm(true)
+			plan.chest=chest
+			plan.core=core()
 		elif plan.hit=="grab" and reach<3.7 or plan.hit=="ankle" and reach<(4.4 if g.reeling() else 1.9):
 			if _catch():return
+	# Use her position before the body collision pushes her out of Hulk.
+	if plan.has("swung"):plan.target=chest
 	# past her, or never near: he drops, limbs going, and gets his feet under him for the ground
 	if !plan.has("wall") and !rig.busy():
 		var drop:=unit.position.y-_floor(unit.position)
@@ -1133,6 +1150,41 @@ func _leap(dt:float):
 		g.fx.dust(core(),2.5,8)
 		g.sound.cue("crash",core(),.9,.65)
 		g.fx.kick=maxf(g.fx.kick,.08)
+
+## Test the moving fist against Wanda's body after the skeleton has been posed.
+## Relative motion catches a crossing even when both actors move in the same tick.
+func _air_punch():
+	var palm:Vector3=rig.palm(true)
+	var chest:Vector3=plan.target
+	var old_hand:Vector3=plan.palm-plan.chest
+	var old_core:Vector3=plan.core-plan.chest
+	plan.palm=palm
+	plan.core=core()
+	plan.chest=chest
+	if rig.time<PUNCH_START or rig.time>PUNCH_END or g.magic.host:return
+	var half:=Vector3.UP*.58
+	var sweep:=Geometry3D.get_closest_points_between_segments(old_hand,palm-chest,-half,half)
+	var contact:=sweep[0].distance_squared_to(sweep[1])<=PUNCH_RADIUS*PUNCH_RADIUS
+	if !contact:
+		# A close intercept can put her against his shoulder before the fist
+		# extends. Only count the front of the body during the forward swing.
+		if rig.time<.37 or rig.time>.49:return
+		var body:=Geometry3D.get_closest_points_between_segments(old_core,core()-chest,-half,half)
+		var gap:=body[1]-body[0]
+		var radius:=unit.radius+.42
+		if gap.length_squared()>radius*radius or gap.dot(-unit.basis.z)<-.4:return
+	if g.trace(core(),chest):return
+	# A block, dodge or invulnerability also consumes this swing.
+	plan.contact=true
+	_punch_hit(chest-core())
+
+func _punch_hit(reach:Vector3):
+	var way:=(vel.normalized()*.6+reach.normalized()).normalized() if state=="leap" else (reach*FLAT).normalized()
+	if g.harm(20.,core()+reach*.6,(way+Vector3.UP*.22).normalized()*52.):
+		g.sound.cue("punch",core(),1.,.6)
+		g.sound.cue("blast",core(),.7,.8)
+		g.fx.wave(core()+reach*.7,7.,GAMMA,.4)
+		g.freeze=.06
 
 ## Moves through the air. True when that ended the state.
 func _air_step(dt:float)->bool:
@@ -1161,7 +1213,7 @@ func _air_step(dt:float)->bool:
 	elif hit and hit.normal.y<-.6:vel.y=minf(0.,vel.y)
 	var next:=unit.position+move
 	# he never goes into the water by himself, but a hard enough hit can put him there
-	if _dry(next)<7. and !plan.has("shore") and (state!="hurled" or plan.has("soft") or soaked>0.):
+	if _dry(next)<minf(7.,_dry(unit.position)) and !plan.has("shore") and (state!="hurled" or plan.has("soft") or soaked>0.):
 		next.x=unit.position.x
 		next.z=unit.position.z
 		vel*=Vector3(.2,1.,.2)
@@ -1229,6 +1281,7 @@ func _sunk(dt:float):
 	_return_to_shore()
 
 func _return_to_shore():
+	poise=4. # nothing knocks him back down before he is home
 	plan={shore=true}
 	_spring(_ashore(unit.position))
 
@@ -1244,6 +1297,11 @@ func _land():
 	var was:=state
 	var before:=plan
 	var at:=unit.position+Vector3.UP*.2
+	if was=="hurled" and g.city.inland(at.x,at.z)<0.:
+		# sand: he lands on his feet and jumps straight back to the road
+		plan.soft=true
+		poise=4.
+		lean=wrapf(lean,-PI,PI)
 	if was=="hurled" and !plan.has("soft") and plan.get("bounces",0)<BOUNCES:
 		var count:int=plan.get("bounces",0)
 		plan.bounces=count+1
@@ -1267,7 +1325,7 @@ func _land():
 	rig.jar(Vector3.DOWN*hard*.4)
 	if was=="hurled":
 		if plan.has("soft"):
-			lean=0.
+			if g.city.inland(at.x,at.z)>=0.:lean=0.
 			_done(.3)
 			vel=Vector3.ZERO
 			rig.play("land")
@@ -1665,13 +1723,7 @@ func _beat(clip:String,number:int):
 				return
 			var reach:Vector3=g.body.position+Vector3.UP-core()
 			g.sound.cue("swing",core(),1.,.55)
-			if reach.length()<5.6 and g.magic.host==null:
-				var way:=(vel.normalized()*.6+reach.normalized()).normalized() if state=="leap" else (reach*FLAT).normalized()
-				if g.harm(20.,core()+reach*.6,(way+Vector3.UP*.22).normalized()*52.):
-					g.sound.cue("punch",core(),1.,.6)
-					g.sound.cue("blast",core(),.7,.8)
-					g.fx.wave(core()+reach*.7,7.,GAMMA,.4)
-					g.freeze=.06
+			if state!="leap" and reach.length()<5.6 and g.magic.host==null:_punch_hit(reach)
 		"quake":
 			if state!="quake":return
 			var at:=unit.position-unit.basis.z*2.+Vector3.UP*.4
@@ -1755,7 +1807,9 @@ func _ending(dt:float):
 		g.sound.cue("awaken",g.magic.mana(),1.,.8)
 		g.sound.cue("evocation",g.magic.mana(),1.,.7)
 	var palms:Vector3=(g.hero.hand(false)+g.hero.hand(true))*.5
-	var line:=(core()-palms).normalized()
+	var breast:Vector3=rig._tip(14)
+	var line:=(breast-palms).normalized()
+	breast-=line*SKIN
 	if time>1.7 and time<4.05:
 		# everything red in the street comes to her hands
 		var u:=smoothstep(1.7,4.,time)
@@ -1776,12 +1830,11 @@ func _ending(dt:float):
 		rig.rest("burn",.12)
 	if time>4.1 and time<6.45:
 		var u:=smoothstep(4.1,4.22,time)*(1.-smoothstep(6.2,6.45,time))
-		var tip:=palms+line*(core().distance_to(palms)*minf(1.,(time-4.1)/.1)+22.*smoothstep(5.3,5.9,time))
+		var tip:=palms+line*breast.distance_to(palms)*minf(1.,(time-4.1)/.1) # it meets his chest and goes no further
 		var thick:=(1.05+.16*sin(time*43.))*u
-		fx.line(palms,tip,thick*1.25,fx.CRIMSON,.5,true)
-		fx.line(palms,tip,thick*.72,fx.LILAC,.85,true)
-		fx.line(palms,tip,thick*.34,Color.WHITE,1.,true)
-		fx.flash(tip,thick*2.75,fx.LILAC,.88*u)
+		fx.beam("finisher beam",palms,tip,thick*.62,fx.CRIMSON,1.25*u,1.)
+		if time>4.19:fx.strike("on hulk",tip,-line,(.5+.05*sin(time*43.))*u,fx.CRIMSON,1.25*u)
+		fx.shake(.34)
 		var a:=line.cross(Vector3.UP).normalized()
 		var b:=line.cross(a)
 		for k in 3:
@@ -1789,22 +1842,23 @@ func _ending(dt:float):
 			for i in 15:
 				var s:=i/14.
 				var w:=s*19.-time*21.+k*TAU/3.
-				path.append(palms.lerp(tip,s)+(a*cos(w)+b*sin(w))*thick*(1.1+.5*s))
+				path.append(palms.lerp(tip,s)+(a*cos(w)+b*sin(w))*thick*(.35+.75*s))
 			fx.ribbon(path,.2*u,fx.GOLD if k==0 else fx.CRIMSON,.9)
-		fx.flash(core(),13.*u,fx.CRIMSON,.9)
-		fx.light(core(),13.*u,24.)
+		fx.flash(tip,8.*u,fx.CRIMSON,.55)
+		fx.light(tip,13.*u,24.)
 		fx.light(palms,8.*u,12.)
 		fx.kick=maxf(fx.kick,.1)
-		if rng.randf()<dt*22.:fx.lightning(core(),core()+Vector3(rng.randfn(0.,5.),rng.randf_range(-2.,6.),rng.randfn(0.,5.)),.09,fx.CRIMSON,.2)
+		if rng.randf()<dt*22.:fx.lightning(tip,tip+Vector3(rng.randfn(0.,5.),rng.randf_range(-2.,6.),rng.randfn(0.,5.)),.09,fx.CRIMSON,.2)
 		plan.hum=plan.get("hum",0.)-dt
 		if plan.hum<=0.:
 			plan.hum=.3
 			g.sound.cue("strike",core(),.75,.7)
 			g.sound.cue("rumble",core(),.7,.8)
 		rig.rage=1.
-		rig.dissolve=smoothstep(4.38,6.14,time)
+		var gone:=smoothstep(4.45,6.2,time)
+		rig.dissolve=.6*gone # nothing of him is left at .6: the beam must not burn on against thin air
 		for i in 5:
-			var offset:Vector3=a*rng.randf_range(-1.4,1.4)+b*(rig.dissolve*4.2-2.1+rng.randf_range(-.58,.58))
+			var offset:Vector3=a*rng.randf_range(-1.4,1.4)+b*(gone*4.2-2.1+rng.randf_range(-.58,.58))
 			fx.mote(core()+offset,line*rng.randf_range(5.,16.)+offset*1.7,.14,.66,fx.CRIMSON if i%3 else GAMMA)
 	if _due(3,6.2):
 		unit.visible=false
@@ -1813,6 +1867,7 @@ func _ending(dt:float):
 		fx.spire(at,5.,34.,fx.CRIMSON,1.5)
 		fx.burst(core(),13.,fx.GOLD)
 		fx.kick=.4
+		fx.shake(1.2)
 		g.sound.cue("blast",at,1.,.55)
 		g.sound.cue("thunder",at,1.,.7)
 		g.sound.cue("release",at,1.,.6)
@@ -1910,6 +1965,7 @@ func film(cam:Camera3D):
 	if eye.distance_squared_to(look)>.01:cam.look_at(look)
 	cam.rotate_object_local(Vector3.BACK,roll)
 	cam.fov=view+g.punch
+	if scene=="end":g.fx.sway(cam,g.shake)
 	if scene=="arrive":
 		var head:Vector3=banner.head() if time<5.96 else rig.face()
 		g.city.kit.frame_subject(head,look)
