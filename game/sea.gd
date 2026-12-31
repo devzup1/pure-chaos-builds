@@ -16,6 +16,18 @@ var _screen:=ShaderMaterial.new()
 var _spray:=GPUParticles3D.new()
 var _splashes:Array[GPUParticles3D]=[]
 var _next_splash:=0
+const MAX_MOTES:=384
+var _mist:=MultiMesh.new()
+var _water_rng:=RandomNumberGenerator.new()
+class Mote:
+	var start:Vector3
+	var speed:Vector3
+	var age:=0.
+	var life:float
+	var size:float
+	var phase:float
+	var sand:bool
+var _motes:Array[Mote]=[]
 var _geyser:=GPUParticles3D.new() # a column of water thrown up by something heavy
 var _boil:=GPUParticles3D.new()
 var _drops:=ShaderMaterial.new()
@@ -29,6 +41,22 @@ func setup(game):
 	var bay:MeshInstance3D=g.city.get_node("Bay")
 	_look=bay.material_override
 	_look.render_priority=-2 # below panes, smoke and magic, whichever of them is nearer
+	var veil:=MultiMeshInstance3D.new()
+	var mat:=ShaderMaterial.new()
+	mat.shader=preload("res://shaders/submerged.gdshader")
+	mat.set_shader_parameter("surface",g.city.SEA)
+	_mist.transform_format=MultiMesh.TRANSFORM_3D
+	_mist.use_custom_data=true
+	_mist.mesh=QuadMesh.new()
+	_mist.mesh.material=mat
+	_mist.instance_count=MAX_MOTES
+	_mist.visible_instance_count=0
+	veil.multimesh=_mist
+	veil.custom_aabb=AABB(Vector3(-610,-30,-610),Vector3(1940,33,1220))
+	veil.layers=1<<19
+	veil.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(veil)
+	g.city.submerged_motion.connect(_submerged_motion)
 	# The bay and its moving patch share the same world-space shoreline.
 	var islands:=PackedVector4Array()
 	for rect:Rect2 in [g.city.HOME,g.city.ISLE]:
@@ -169,7 +197,70 @@ func boil(at:Vector3,much:float):
 	_boil.amount_ratio=clampf(much,.1,1.)
 	_boil.emitting=true
 
+## Emit around the actual hull, including cars lying on a door or roof.
+## The effects share a single draw and never consume gameplay random numbers.
+func _submerged_motion(xf:Transform3D,box:AABB,landed:bool):
+	var world:=xf*box
+	var center:=world.get_center()
+	var eye:Vector3=g.camera.global_position
+	if eye.distance_squared_to(center)>85.*85.:return
+	if eye.y>g.city.SEA and world.end.y<g.city.HIDDEN_BY_WATER:return
+	var up:=0
+	for i in [1,2]:
+		if absf(xf.basis[i].normalized().y)>absf(xf.basis[up].normalized().y):up=i
+	var a:=(up+1)%3
+	var b:=(up+2)%3
+	var x:=xf.basis[a]*box.size[a]*.5
+	var z:=xf.basis[b]*box.size[b]*.5
+	var down:=-xf.basis[up]*signf(xf.basis[up].y)*box.size[up]*.5
+	var scale_:=clampf((x.length()+z.length())*.36,.35,1.25)
+	var amount:=roundi((22. if landed else 5.)*scale_*[.55,.7,.85,1.][g.quality])
+	for i in mini(maxi(1,amount),MAX_MOTES-_motes.size()):
+		var angle:=TAU*(i+_water_rng.randf())/maxi(1,amount)
+		var rim:=Vector2(cos(angle),sin(angle))
+		rim/=maxf(absf(rim.x),absf(rim.y))
+		var offset:=x*rim.x+z*rim.y
+		var side:=Vector3(offset.x,0.,offset.z).normalized()
+		var m:=Mote.new()
+		m.phase=_water_rng.randf()*TAU
+		m.sand=landed
+		if landed:
+			m.start=center+offset*.91+down+Vector3.UP*.08
+			m.speed=(side*_water_rng.randf_range(.45,1.35)+Vector3.UP*_water_rng.randf_range(.22,.64))*scale_
+			m.life=_water_rng.randf_range(1.45,2.45)
+			m.size=_water_rng.randf_range(.85,1.55)*scale_
+		else:
+			m.start=center+offset+side*_water_rng.randf_range(.02,.16)
+			m.start.y=minf(m.start.y+down.y*_water_rng.randf_range(-.8,.72),g.city.SEA-_water_rng.randf_range(.12,.35))
+			m.speed=side*_water_rng.randf_range(.04,.28)+Vector3.UP*_water_rng.randf_range(.8,1.55)
+			m.life=_water_rng.randf_range(1.3,2.1)
+			m.size=_water_rng.randf_range(.048,.16)*sqrt(scale_)
+		_motes.append(m)
+
+func _tick_motes(dt:float):
+	if _motes.is_empty():return
+	var light:float=.22+.78*g.lighting.day*(1.-.5*g.lighting.gloom)
+	_mist.mesh.material.set_shader_parameter("daylight",light)
+	var i:=0
+	while i<_motes.size():
+		var m:=_motes[i]
+		m.age+=dt
+		var t:=m.age/m.life
+		var pos:=m.start+m.speed*((1.-exp(-m.age*2.2))*.84 if m.sand else m.age)
+		if not m.sand:
+			pos+=Vector3(sin(m.age*8.+m.phase),0.,cos(m.age*6.+m.phase))*.052
+		if t>=1. or pos.y>=g.city.SEA:
+			_motes[i]=_motes.back()
+			_motes.pop_back()
+			continue
+		var diameter:=m.size*(.32+1.16*sqrt(t) if m.sand else .78+.42*t)
+		_mist.set_instance_transform(i,Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*diameter),pos))
+		_mist.set_instance_custom_data(i,Color(t,m.phase,1. if m.sand else 0.,1.))
+		i+=1
+	_mist.visible_instance_count=i
+
 func tick(dt:float):
+	_tick_motes(dt)
 	var sea:float=g.city.SEA
 	var at:Vector3=g.body.position
 	var v:Vector3=g.body.velocity

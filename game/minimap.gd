@@ -73,10 +73,10 @@ func _sight(ui,w,a,hero:Vector3,yaw:float,mid:Vector2,rim:PackedVector2Array,tin
 		fan.append(origin+Vector2.from_angle(heading+lerpf(-half,half,i/12.))*reach)
 	var color:=Color(tint,SIGHT_OPACITY)
 	if offset.length()+reach<=R:
-		ui.draw_colored_polygon(fan,color)
+		ui.pen.draw_colored_polygon(fan,color)
 	else:
 		for clipped in Geometry2D.intersect_polygons(fan,rim):
-			if clipped.size()>=3:ui.draw_colored_polygon(clipped,color)
+			if clipped.size()>=3:ui.pen.draw_colored_polygon(clipped,color)
 
 func draw(ui,g,mid:Vector2):
 	if !picture:return
@@ -88,13 +88,13 @@ func draw(ui,g,mid:Vector2):
 		pts.append(mid+s)
 		var w=Vector2(hero.x,hero.z)+s.rotated(-g.yaw)*metres/R
 		uv.append((w-AREA.position)/AREA.size)
-	ui.draw_circle(mid,R+5.,Color(ui.DK,.8),true,-1.,true)
-	ui.draw_colored_polygon(pts,Color(1,1,1,.93),uv,picture)
+	ui.pen.draw_circle(mid,R+5.,Color(ui.DK,.8),true,-1.,true)
+	ui.pen.draw_colored_polygon(pts,Color(1,1,1,.93),uv,picture)
 	if g.combat and !g.wanted.boss.on and g.wanted.seen:
 		# Tint the map itself, underneath the markers and compass.
 		var phase:=.5-.5*cos(g.seconds*TAU*1.2)
 		var tint:=ALERT_RED.lerp(ALERT_BLUE,smoothstep(.15,.85,phase))
-		ui.draw_colored_polygon(pts,Color(tint,SIGHT_OPACITY))
+		ui.pen.draw_colored_polygon(pts,Color(tint,SIGHT_OPACITY))
 	elif g.combat and !g.wanted.boss.on:
 		# Draw the fields beneath all the markers. Foot patrols have no cone.
 		for a in g.wanted._vehicles:
@@ -114,7 +114,7 @@ func draw(ui,g,mid:Vector2):
 			if car.job=="drive" or car.model=="tank":
 				ui.kite(pin,7.5,ui.DK,true)
 				ui.kite(pin,5.6,Color("ffc170"),true)
-		else:ui.draw_circle(pin,4.5,Color("4f9bff") if fmod(g.seconds,.5)<.25 else Color.WHITE)
+		else:ui.pen.draw_circle(pin,4.5,Color("4f9bff") if fmod(g.seconds,.5)<.25 else Color.WHITE)
 	if g.combat:
 		for a in g.pop.people+g.wanted.units:
 			if a.hostile and a.visible and !a.broken:
@@ -126,16 +126,16 @@ func draw(ui,g,mid:Vector2):
 			ui.kite(destination,10.,Color("69fff4"),true)
 		if g.wanted.doom and g.wanted.doom.locked:
 			var pin:=mid+place(g.wanted.doom.tower_base,hero,g.yaw).limit_length(R-12.)
-			ui.draw_circle(pin,10.,Color("210b14"))
+			ui.pen.draw_circle(pin,10.,Color("210b14"))
 			ui.kite(pin,8.,Color("ff3757"),true)
 	ui.arc(mid,R+1.,Color(ui.A,.75),2.4)
 	var north=mid+Vector2(0,-1).rotated(g.yaw)*(R+1.)
-	ui.draw_circle(north,12.,ui.DK,true,-1.,true)
+	ui.pen.draw_circle(north,12.,ui.DK,true,-1.,true)
 	ui.center("N",north+Vector2(0,6),16,ui.W,ui.bold)
 	# the player: an arrow that turns with the hero
 	var turn=g.yaw-g.hero.rotation.y
 	var arrow=PackedVector2Array()
 	for q in [Vector2(0,-12),Vector2(8,9),Vector2(0,5),Vector2(-8,9)]:arrow.append(mid+q.rotated(turn))
-	ui.draw_colored_polygon(arrow,ui.RED)
+	ui.pen.draw_colored_polygon(arrow,ui.RED)
 	arrow.append(arrow[0])
-	ui.draw_polyline(arrow,ui.W,1.6,true)
+	ui.pen.draw_polyline(arrow,ui.W,1.6,true)

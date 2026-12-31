@@ -29,10 +29,30 @@ void fragment() {
 	// Most pixels inside a large blast cover the empty centre.
 	if (r > 1.245 || (prm.y < .5 && r < .55 && d > w * 22.0)) discard;
 	float v = clamp((w - d) / px + .5, 0.0, 1.0) * min(1.0, prm.x / px + .35) + .3 * exp(-d / (w * 5.0));
-	v += .10 * smoothstep(.55, 1.0, r) * step(r, 1.0) * (1.0 - prm.y); // a thin sheet of light trails the edge
+	v += .10 * smoothstep(.55, 1.0, r) * step(r, 1.0) * max(0.0, 1.0 - prm.y); // a thin sheet of light trails the edge
 	// the front breaks into brighter and darker arcs
 	v *= .82 + .3 * sin(atan(p.y, p.x) * 5.0 + TIME * 3.0) * sin(atan(p.y, p.x) * 3.0 - TIME * 1.9);
-	if (prm.y > .5) {
+	if (prm.y > 1.5) { // her seal: three locked circles in a broken ring, letters between
+		float spin = TIME * .8, ang = atan(p.y, p.x);
+		float gaps = smoothstep(.10, .16, abs(fract(ang / TAU * 3. + TIME * .1) - .5)); // the ring stands open in three places
+		v *= gaps;
+		vec2 h = mat2(vec2(cos(spin), sin(spin)), vec2(-sin(spin), cos(spin))) * p;
+		float knot = 9.;
+		for (int k = 0; k < 3; k++) {
+			float a = float(k) * 2.094395 + .5236;
+			knot = min(knot, abs(length(h - .36 * vec2(cos(a), sin(a))) - .36));
+		}
+		v += .85 * clamp((w * .7 - knot) / px + .5, 0., 1.) + .2 * exp(-knot / (w * 4.));
+		float inner = abs(r - .8);
+		v += (.7 * clamp((w * .6 - inner) / px + .5, 0., 1.) + .14 * exp(-inner / (w * 4.))) * smoothstep(.05, .09, abs(fract(ang / TAU * 6. - TIME * .16) - .5));
+		float turn = ang / TAU * 15. - TIME * .8;
+		vec2 cell = vec2((fract(turn) - .5) * 3.2, (r - .9) / .07);
+		if (abs(cell.y) < 1.2) v += clamp(1. - px * 22., 0., 1.) * 1.3 * smoothstep(.24, .08, rune(cell, mod(floor(turn), 15.) + 31.));
+		// thorns point outwards from the openings
+		float third = abs(mod(ang + TIME * .1 * TAU, 2.094395) - 1.047198);
+		float thorn = max(third * r * 2.7 - (1.2 - r) * .5, .93 - r);
+		if (prm.z < .5) v += 1.1 * clamp(-thorn / px + .5, 0., 1.);
+	} else if (prm.y > .5) {
 		float spin = TIME * .35;
 		vec2 h = mat2(vec2(cos(spin), sin(spin)), vec2(-sin(spin), cos(spin))) * p;
 		float star = 9.0;

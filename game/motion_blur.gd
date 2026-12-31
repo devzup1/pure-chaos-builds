@@ -13,6 +13,7 @@ var sampler:=RID()
 var dispatches:=0
 var blocked:=false
 var playing:=false
+var extra:=1.           # a longer shutter for a moment, for a scene
 var shutter:=.45        # share of the frame the shutter is open
 var feet:=Vector3.ZERO  # who stays sharp
 var head:=Vector3.UP
@@ -138,7 +139,7 @@ func _render_callback(_kind:int,data:RenderData):
 	for k in 4:push.append_array([back[k].x,back[k].y,back[k].z,back[k].w])
 	var low:=cam.affine_inverse()*feet
 	var high:=cam.affine_inverse()*head
-	push.append_array([low.x,low.y,low.z,.82,high.x,high.y,high.z,shutter,lens[0].x,lens[1].y,lens[2].z,lens[3].z,LONGEST,0.,0.,0.])
+	push.append_array([low.x,low.y,low.z,.82,high.x,high.y,high.z,shutter,lens[0].x,lens[1].y,lens[2].z,lens[3].z,LONGEST*extra,0.,0.,0.])
 	var usage:=RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT|RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
 	var source:=buf.create_texture(&"short_shutter",&"opaque",RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,usage,RenderingDevice.TEXTURE_SAMPLES_1,size,1,1,true,false)
 	# Godot can sample the resolved image but does not grant copy-source usage.

@@ -39,7 +39,7 @@ void fragment(){
 	}
 	float rim=pow(1.-max(dot(normalize(NORMAL),VIEW),0.),3.);
 	vec3 power=vec3(.2,1.,.025);
-	vec3 glow=power*gamma_state.y*(.48+rim*2.9);
+	vec3 glow=power*gamma_state.y*(.12+rim*1.5);
 	if(part==1 || part==5){
 		if(part==5 && !FRONT_FACING){
 			// The lips open onto the reverse of the skinned cheek.

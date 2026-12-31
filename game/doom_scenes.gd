@@ -381,7 +381,7 @@ func apex(b)->Vector3:return Vector3.UP*(b.rig.height+84.)
 const BALL:=108.
 func orb(b,r:float):
 	var center:Vector3=b.core()+Vector3.UP*(r+minf(5.,1.+r*.2))
-	b.fx.orb("doom_nova",center,r,7,GREEN,1.05)
+	b.fx.orb("doom_star",center,r,9,GREEN,1.05)
 	b.fx.ring(center,r*1.22,Vector3(.18,1.,.1),.12+r*.004,MINT,.8)
 	b.fx.ring(center,r*1.3,Vector3(-.3,1.,-.22),.1+r*.003,GREEN,.7)
 	b.rig.crackle(center,center,r*1.12,b.age,300)
@@ -454,7 +454,7 @@ func smoulder(b,dt:float):
 		age=1.15
 		reach=_wall(b)
 	var opacity:=1. if b.expired else 1.-smoothstep(COOL,CLEAR,bomb)
-	b.fx.cataclysm("doom cloud",Vector3.ZERO,age,1.,GREEN,opacity,reach,1.,1.,bomb*48.)
+	b.fx.cataclysm("doom cloud",Vector3.ZERO,age,1.,GREEN,opacity,reach,1.,1.,bomb*48.,bomb)
 
 func impact(b,dt:float):
 	var t:float=b.time
@@ -465,10 +465,8 @@ func impact(b,dt:float):
 		b.unit.position=apex(b)-THROW*46.*_ease(.5,2.3,t)+Vector3.UP*14.*_ease(.5,2.3,t)
 		b.unit.rotation.y=b.g.pop._yaw(THROW)
 		b.fury=1.
-		fx.orb("doom_nova",p,BALL,7,GREEN,1.1)
-		fx.ring(p,BALL*1.22,Vector3(.18,1.,.1),.7,MINT,.8)
-		fx.ring(p,BALL*1.3,Vector3(-.3,1.,-.22),.5,GREEN,.7)
-		b.rig.crackle(p,p,BALL*1.1,t,240)
+		fx.orb("doom_star",p,BALL,9,GREEN,1.1)
+		fx.ring(p,BALL*1.38,Vector3(.35,1.,.1),1.6,GREEN,.8)
 		b.attacks.swirl(b,p,BALL*1.16,b.age*.12,5,1.)
 		fx.light(p-Vector3.UP*BALL,14.,60.,GREEN)
 		fx.shake(.12+.5*_ease(1.,HIT,t))
@@ -476,12 +474,13 @@ func impact(b,dt:float):
 			var grip:=1.-smoothstep(.75,1.2,t)
 			for hand in [b.rig.palm(),b.rig.other()]:fx.line(hand,hand+(p-hand).normalized()*(hand.distance_to(p)-BALL*.98),.5,GREEN,.9*grip)
 	if once(t,0,.72):
-		fx.wave(b.core(),46.,MINT,.7)
+		fx.burst(b.core(),46.,GREEN,9,.7)
 		fx.shake(.8)
 	if once(t,1,HIT):
 		bomb=0.
 		var shell:MeshInstance3D=b.rig.flash_shell
-		shell.material_override.shader=preload("res://doom_fire.gdshader")
+		shell.material_override.shader=preload("res://doom_crust.gdshader")
+		shell.material_override.set_shader_parameter("noise_lut",fx._noise)
 		shell.ignore_occlusion_culling=true
 		fx.kick=1.
 		fx.pulse=1.
@@ -499,10 +498,18 @@ func impact(b,dt:float):
 			if away.is_zero_approx():away=Vector3.RIGHT
 			shell.position=b.g.body.position+Vector3.UP-away*60.
 			radius=lerpf(49.,64.,_ease(LOST,REACHED+.1,t))
-		shell.scale=Vector3(1.,.78,1.)*radius*2.
+		shell.scale=Vector3(1.,.78,1.)*radius*2.*(1. if b.expired and t>=LOST else lerpf(.6,1.,smoothstep(.25,.75,since)))
 		shell.material_override.set_shader_parameter("age",since)
-		shell.transparency=0. if b.expired else smoothstep(COOL,COOL+1.15,since)
-		shell.visible=shell.transparency<1.
+		var gone:=0. if b.expired else smoothstep(COOL,COOL+1.6,since)
+		shell.material_override.set_shader_parameter("gone",gone)
+		shell.visible=gone<1.
+		if since<2.2 and !(b.expired and t>LOST): # a front of light over the bay, and one straight up
+			var front:MeshInstance3D=fx._piece("doom front",fx.beams,preload("res://shaders/ember_front.gdshader"),GREEN,1.3*smoothstep(0.,.12,since))
+			front.transform=Transform3D(Vector3.RIGHT*2300.,Vector3.BACK*2300.,Vector3.UP,Vector3.UP*4.)
+			front.material_override.render_priority=-1
+			front.material_override.set_shader_parameter("age",since/2.2)
+			front.material_override.set_shader_parameter("thin",1.6)
+			if since<.8:fx.beam("doom pillar",Vector3.ZERO,Vector3.UP*1500.,lerpf(75.,4.,smoothstep(0.,.8,since)),GREEN,1.6*(1.-smoothstep(.25,.8,since)))
 		fx.shake(lerpf(1.6,.35,smoothstep(.5,4.2,since)))
 		fx.kick=maxf(fx.kick,lerpf(.6,.1,smoothstep(.5,4.,since)))
 		fx.rattle=maxf(fx.rattle,1.-smoothstep(3.,4.5,since))
@@ -516,13 +523,14 @@ func impact(b,dt:float):
 			var r:=lerpf(110.,450.,1.-pow(1.-minf(1.,since/1.15),2.6))
 			for i in 9: # burning wreckage
 				var way:=Vector3(b.rng.randf_range(-1.,1.),b.rng.randf_range(.15,1.),b.rng.randf_range(-1.,1.)).normalized()
-				fx.mote(way*r*.9,way*b.rng.randf_range(90.,260.),b.rng.randf_range(2.,6.),b.rng.randf_range(1.2,2.8),MINT if i%3 else Color(1.,.55,.2),52.)
+				fx.mote(way*r*.9,way*b.rng.randf_range(90.,260.),b.rng.randf_range(2.,6.),b.rng.randf_range(1.2,2.8),GREEN if i%3 else MINT,52.)
 			if b.rng.randf()<dt*11.:
 				var a:=Vector3(b.rng.randf_range(-1.,1.),b.rng.randf_range(.1,.8),b.rng.randf_range(-1.,1.)).normalized()
 				fx.lightning(a*r*1.06,(a+Vector3(b.rng.randf_range(-.5,.5),b.rng.randf_range(-.1,.4),b.rng.randf_range(-.5,.5))).normalized()*r*1.12,2.4,MINT,.24)
 		if shell.is_visible_in_tree() and radius>=500.:
-			b.burn()
-			b.level(ceili(b.demolition.size()/maxf(1.,(2.5-since)*60.)),radius*.94)
+			b.flatten(2.5-since,dt,radius*.94)
+		elif b.expired and t>REACHED+.05: # only the cloud is in the picture now
+			b.flatten(REACHED+1.2-t,dt)
 	if b.expired:
 		if t>LOST and t<REACHED: # it reaches her
 			var near:Vector3=b.g.body.position+Vector3.UP

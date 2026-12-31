@@ -61,6 +61,10 @@ var invert=false
 var vsync=true
 var fps_limit=0 # frames per second, 0 for none
 var fullscreen=true
+var display_mode:=2 # 0 window, 1 borderless desktop, 2 exclusive fullscreen
+var resolution:=0
+const OUTPUT_SIZES:=[Vector2i.ZERO,Vector2i(960,540),Vector2i(1280,720),Vector2i(1280,800),Vector2i(1366,768),Vector2i(1600,900),Vector2i(1680,1050),Vector2i(1920,1080),Vector2i(1920,1200),Vector2i(2560,1080),Vector2i(2560,1440),Vector2i(2560,1600),Vector2i(3440,1440),Vector2i(3840,2160)]
+var _applied_display:=Vector2i(-1,-1)
 var gamepad=false
 var ready_for_input=false
 var wheel=false
@@ -259,6 +263,9 @@ func _create_world():
 func _read_preferences():
 	for prop in GRAPHICS:
 		set(prop,config.get_value("graphics",prop,get(prop)))
+	display_mode=clampi(int(config.get_value("graphics","display_mode",2 if fullscreen else 0)),0,2)
+	resolution=int(config.get_value("graphics","resolution",0))
+	if !resolution_fits(resolution):resolution=0
 	pad.setup(self)
 	if testing:weather=1 # clear, so every run sees the same city
 	sound.volume=config.get_value("audio","effects",.8)
@@ -319,6 +326,8 @@ func label(action):
 
 func save():
 	if testing:return
+	config.set_value("graphics","display_mode",display_mode)
+	config.set_value("graphics","resolution",resolution)
 	for prop in GRAPHICS:
 		config.set_value("graphics",prop,get(prop))
 	for action in keys:config.set_value("controls",action,keys[action])
@@ -334,7 +343,46 @@ func save():
 func _apply_upscaling():
 	_waiting_for_dlss=!Upscaling.apply(get_viewport(),upscaler,upscale_mode,quality,rays.enabled)
 
+func resolution_fits(index:int)->bool:
+	if index==0:return true
+	if index<0 or index>=OUTPUT_SIZES.size():return false
+	if DisplayServer.get_name()=="headless":return true
+	var monitor:=DisplayServer.screen_get_size(DisplayServer.window_get_current_screen())
+	var d:Vector2i=OUTPUT_SIZES[index]
+	return d.x<=monitor.x and d.y<=monitor.y
+
+func _apply_display():
+	if DisplayServer.get_name()=="headless":return
+	if !resolution_fits(resolution):resolution=0
+	var key:=Vector2i(display_mode,resolution)
+	if key==_applied_display:return
+	var mode:DisplayServer.WindowMode=[DisplayServer.WINDOW_MODE_WINDOWED,DisplayServer.WINDOW_MODE_FULLSCREEN,DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN][display_mode]
+	var screen:=DisplayServer.window_get_current_screen()
+	if DisplayServer.window_get_mode()!=mode:
+		if display_mode!=0 and _applied_display.x>0:
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+		DisplayServer.window_set_mode(mode)
+	var target:Vector2i=OUTPUT_SIZES[resolution]
+	if display_mode==0:
+		var desk:=DisplayServer.screen_get_usable_rect(screen)
+		var room:=(desk.size-Vector2i(36,76)).max(Vector2i(320,180))
+		var dim:=target if resolution else Vector2i(1600,900)
+		var fit:=minf(1.,minf(float(room.x)/dim.x,float(room.y)/dim.y))
+		var size:=Vector2i(Vector2(dim)*fit)
+		DisplayServer.window_set_size(size)
+		DisplayServer.window_set_position(desk.position+(desk.size-size)/2)
+	# Keep the monitor at its desktop timing. Scale the selected output
+	# uniformly, then let FSR/DLSS pick its internal size within that output.
+	var win:=get_window()
+	win.content_scale_aspect=Window.CONTENT_SCALE_ASPECT_KEEP if resolution else Window.CONTENT_SCALE_ASPECT_EXPAND
+	win.content_scale_size=target if resolution else Vector2i(1920,1080)
+	win.content_scale_mode=Window.CONTENT_SCALE_MODE_VIEWPORT if resolution else Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	_applied_display=key
+	Upscaling.cut()
+
 func apply_settings():
+	fullscreen=display_mode!=0
+	if !testing:_apply_display()
 	if _applied_quality!=quality:
 		_applied_quality=quality
 		lighting.set_quality(quality)
@@ -353,14 +401,6 @@ func apply_settings():
 	shutter.enabled=motion_blur and shutter.rd!=null
 	if testing:return
 	Engine.max_fps=fps_limit
-	var mode=DisplayServer.WINDOW_MODE_FULLSCREEN if fullscreen else DisplayServer.WINDOW_MODE_WINDOWED
-	if DisplayServer.window_get_mode()!=mode and DisplayServer.get_name()!="headless":
-		DisplayServer.window_set_mode(mode)
-		if !fullscreen:
-			var sz=DisplayServer.screen_get_size()
-			var dim=Vector2i(mini(sz.x-90,1600),mini(sz.y-100,900))
-			DisplayServer.window_set_size(dim)
-			DisplayServer.window_set_position((sz-dim)/2)
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if vsync else DisplayServer.VSYNC_DISABLED)
 
 func set_hour(h):
@@ -1296,15 +1336,21 @@ func _dive_clearance()->float:
 	return clampf((height-.24)/(reserve-.24),0.,1.)
 
 var battle_lod:=0. # Small visual concessions for overlapping powers and intensive destruction.
-var street_dt:=0. # how far the crowd and the rubble are behind
+var street_dt:=0. # how far the rubble is behind
+var crowd_dt:=0. # and the crowd
+## The crowd costs the most and every picture shows it between two updates, so every other update is enough for it.
+## Not while she holds or is one of them, or a scene films them: then they have to keep step.
+func _crowd_rests()->bool:
+	return glide.on and !magic.host and !magic.grab and !magic.slab and magic.cinema<=0. and !staged() and !caught and !wanted.boss.filming()
 func _process(delta):
 	if _waiting_for_dlss:_apply_upscaling()
-	shutter.shutter=clampf(shutter.EXPOSURE/maxf(.001,delta),.2,.95)
+	shutter.shutter=clampf(shutter.EXPOSURE*shutter.extra/maxf(.001,delta),.2,.95)
 	if !ready_for_input:return
 	_keep_sharp.call_deferred()
 	if page!="play":
 		pop.part=1.
 		city.kit.part=1.
+		city.kit.carried_part=1.
 		glide.show()
 	else:
 		_look(minf(delta,.05))
@@ -1315,7 +1361,8 @@ func _process(delta):
 			var start=Time.get_ticks_usec()
 			glide.show()
 			pop.part=glide.street
-			city.kit.part=glide.street
+			city.kit.part=glide.rubble
+			city.kit.carried_part=glide.street
 			city.kit.filming=magic.cinema>0. or staged()
 			city.kit.subject=camera.global_position.distance_to(body.position+Vector3.UP)
 			spare=_owed or !glide.on
@@ -1417,10 +1464,14 @@ func _update(delta):
 	# once a picture, by all the time that passed, and effects are only drawn for the update that will be seen.
 	var late:bool=frame_watch.strain>1
 	var once:bool=frame_watch.steps==0 or street_dt>.03
-	glide.moved_street(once)
-	if once:
+	var rests:=_crowd_rests()
+	var walk:bool=(frame_watch.steps==0 or crowd_dt>.03) and (!rests or crowd_dt>.015 or pop._clock==0.)
+	pop.halved=rests and !late
+	glide.moved_street(walk,once)
+	if walk:
 		pop.remember()
-		city.kit.remember()
+		city.kit.remember_carried()
+	if once:city.kit.remember()
 	fx.blind=frame_watch.steps+1<frame_watch.strain
 	# a frame rate limit below 60 is a choice, not a machine that needs relief
 	var short:bool=late and (Engine.max_fps==0 or frame_watch.strain>ceili(60./Engine.max_fps))
@@ -1454,11 +1505,16 @@ func _update(delta):
 	var t_crowd=Time.get_ticks_usec()
 	if life>0.:wanted.sense(dt,here)
 	street_dt+=dt
-	if once:pop.tick(street_dt,here,combat)
+	crowd_dt+=dt
+	pop._player=here # a shop built in this update fills its seats by it
+	if walk:
+		pop.tick(crowd_dt,here,combat)
+		crowd_dt=0.
+	elif busy and rests and !late:pop.plan_between_updates()
 	if life>0.:wanted.step(real_dt if wanted.doom and wanted.doom.escaping() else dt,here)
 	var t_city=Time.get_ticks_usec()
 	if once:
-		city.tick(street_dt,here)
+		city.tick(street_dt,here,busy and walk and rests and !late)
 		street_dt=0.
 	var t_draw=Time.get_ticks_usec()
 	if life==0.:pitch=lerpf(pitch,-.65,1.-exp(-dt*5.))

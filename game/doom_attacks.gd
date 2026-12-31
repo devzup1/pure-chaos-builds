@@ -2,6 +2,8 @@ extends RefCounted
 const GREEN:=Color("32ff63")
 const LIME:=Color("bcff52")
 const MINT:=Color("c7ffd6")
+const ATTACK_RATE:=.85
+var attack_started:=0.
 var move:=""
 var turns:=0
 var fired:=0
@@ -46,29 +48,33 @@ func finish(b,cut:=false):
 	rest(b,.55 if b.locked else .34)
 	if cut:b.rig.play("hover",.11)
 
-## Once he has awakened, the time from one attack to the next is a tenth shorter than it was with this pause.
+## Stretch the whole attack cycle by adding recovery only. Grabs reset the
+## animation clock on contact, so measure the full move using the fight clock.
 func rest(b,pause:float):
-	b.cooldown=pause if b.locked else maxf(.04,(b.clock+pause)/1.1-b.clock)
+	var recovery:float=pause if b.locked else maxf(.04,(b.clock+pause)/1.1-b.clock)
+	var duration:float=b.age-attack_started
+	b.cooldown=(duration+recovery)/ATTACK_RATE-duration
 
 func choose(b):
 	turns+=1
 	var skill:="beam" if turns%2 else "missiles"
 	if b.age>building_due and turns%3==0:
 		skill="building"
-		building_due=b.age+b.rng.randf_range(29.,43.)
+		building_due=b.age+b.rng.randf_range(29.,43.)/ATTACK_RATE
 	elif b.locked:
 		if turns%5==3:skill="charge"
 		elif turns%5==0:skill="storm"
 	elif turns%3==0:skill="car"
 	if b.age>grab_due and skill!="building" and grab.can(b):
 		skill="grab"
-		grab_due=b.age+b.rng.randf_range(17.,25.)
+		grab_due=b.age+b.rng.randf_range(17.,25.)/ATTACK_RATE
 	if !b.locked and b.age>barrage_due and skill not in ["building","grab"]:
 		skill="barrage"
-		barrage_due=b.age+b.rng.randf_range(30.,40.)
+		barrage_due=b.age+b.rng.randf_range(30.,40.)/ATTACK_RATE
 	start(b,skill)
 
 func start(b,skill:String):
+	attack_started=b.age
 	b.clock=0.
 	turn_time=0.
 	fired=0

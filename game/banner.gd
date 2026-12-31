@@ -35,6 +35,7 @@ func setup():
 	var mesh:=ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,surface)
 	figure.mesh=mesh
+	suit.set_shader_parameter("noise_lut",ImageTexture.create_from_image(preload("res://assets/fx_noise.res")))
 	suit.shader=Shader.new()
 	suit.shader.code=GAMMA
 	suit.set_shader_parameter("fabric",raw.mesh.surface_get_material(0).albedo_texture)
@@ -161,6 +162,8 @@ render_mode cull_disabled, diffuse_burley;
 uniform sampler2D fabric : source_color, filter_linear_mipmap_anisotropic;
 uniform float change = 0.;
 uniform float surge = 0.;
+uniform float beat = 0.;
+#include "res://shaders/fx_noise.gdshaderinc"
 void fragment() {
 	vec3 base = texture(fabric, UV).rgb;
 	float live = smoothstep(.12*COLOR.b, .64+.33*COLOR.b, change);
@@ -170,6 +173,12 @@ void fragment() {
 	float rim = pow(1.-max(0.,dot(NORMAL,VIEW)),3.);
 	vec3 aura = vec3(.2,1.,.08);
 	EMISSION = lit*.33 + aura*(surge*(.04+.65*rim) + COLOR.g*live*1.9);
+	// before his skin turns, what runs in his veins shows through it
+	vec2 bend = vec2(flow_noise(vec3(UV*22.,1.)), flow_noise(vec3(UV*22.,6.)))-.5;
+	float net = abs(flow_noise(vec3(UV*21.+bend*1.8+.37,13.))-.5), twig = abs(flow_noise(vec3(UV*58.+bend*4.,9.))-.5);
+	float vein = smoothstep(.034,0.,net)+.5*smoothstep(.034,0.,twig)*smoothstep(.2,.03,net);
+	vein *= smoothstep(.1,.22,dot(base,vec3(.4,.4,.2))); // not in his hair
+	EMISSION += mix(aura,vec3(.6,1.,.3),vein*.6)*vein*COLOR.r*(1.-COLOR.g)*beat*mix(1.6,.8,smoothstep(.8,.86,COLOR.b));
 	ALBEDO = lit;
 	SPECULAR = .2;
 	ROUGHNESS = .71;
@@ -261,6 +270,10 @@ func pose(t:float):
 	var breathing:=1.2*sin(t*6.3)
 	suit.set_shader_parameter("change",growth)
 	suit.set_shader_parameter("surge",surge*(1.+.14*tremor))
+	var beat:=0.
+	for at in [4.53,4.86,5.27,5.6]:
+		if t>=at:beat=maxf(beat,exp(-(t-at)*4.5))
+	suit.set_shader_parameter("beat",smoothstep(4.3,4.6,t)*(.25+1.1*beat)+surge*.8)
 	var pelvis:=_hip(t)
 	sk.position=Vector3.ZERO
 	sk.scale=Vector3.ONE*(1.+.24*growth)

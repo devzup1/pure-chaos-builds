@@ -46,19 +46,9 @@ func build(parent:Node3D,stone:Mesh):
 	gate.material_override=portal_light
 	gate.visible=false
 	parent.add_child(gate)
-	var stage:Node3D=Model.instantiate()
-	add_child(stage)
-	model=stage.get_node("Victor")
-	skeleton=model.find_child("Skeleton3D",true,false)
-	head=skeleton.find_bone("Head")
-	hand=skeleton.find_bone("RightHand")
-	left=skeleton.find_bone("LeftHand")
-	motion=stage.get_node("Motion")
-	motion.add_animation_library("doom",preload("res://assets/doom_moves.res"))
-	motion.callback_mode_process=AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	body()
 	tower=Tower.instantiate()
 	parent.add_child(tower)
-
 	for i in 6:plates.append(tower.get_node("Slab"+str(i)))
 	for part in model.find_children("*","MeshInstance3D",true,false):
 		var material:StandardMaterial3D=part.mesh.surface_get_material(0)
@@ -114,8 +104,21 @@ func build(parent:Node3D,stone:Mesh):
 	tower.add_child(beacon)
 	spark(0.)
 	heat(0.)
-	_limbs()
 	play("hover",0.)
+
+## The man alone. The loading screen shows him without his pylon.
+func body():
+	var stage:Node3D=Model.instantiate()
+	add_child(stage)
+	model=stage.get_node("Victor")
+	skeleton=model.find_child("Skeleton3D",true,false)
+	head=skeleton.find_bone("Head")
+	hand=skeleton.find_bone("RightHand")
+	left=skeleton.find_bone("LeftHand")
+	motion=stage.get_node("Motion")
+	motion.add_animation_library("doom",preload("res://assets/doom_moves.res"))
+	motion.callback_mode_process=AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+	_limbs()
 
 func _prop(parent:Node3D,mesh:Mesh,mat:Material)->MeshInstance3D:
 	var part:=MeshInstance3D.new()

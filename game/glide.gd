@@ -10,17 +10,19 @@ const FAR:=13.
 var g
 var on:=true
 var part:=1.            # where this picture lies between the last two updates
-var street:=1.          # the same for the crowd and the rubble, which may skip an update
+var street:=1.          # the same for the crowd, which may skip an update
+var rubble:=1.          # and for loose things in the city
 var slip:=Vector3.ZERO  # how far from her true place she is shown
 var view:=[]            # set by the follow camera: pivot, arm and turn as seen along the aim. Empty for a filmed scene
 var cut:=false
+var _held:=[null,null]  # the charge in her hands, seen from her
 var _moving:={}         # node: [before, now, shown, was visible]
 var _views:=[[],[]]
 var _fov:=[62.,62.,62.]
 var _carried:=[]        # lamps and glows moved along with her: [node, true place]
 var _limbs:={}          # skeleton: its Limbs
-var _span:=1            # updates behind the last move of the street, and since
-var _wait:=0
+var _crowd:=[1,0]       # updates behind the last move of the crowd, and since
+var _loose:=[1,0]       # the same for the loose things
 var _steps:=0           # updates since the last picture
 var _due:=0             # when the next picture should leave, in microseconds
 
@@ -57,11 +59,10 @@ func _pace():
 	# after a late one the next may come a little sooner, never at once
 	_due=now+gap-clampi(-left,0,gap/8)
 
-func moved_street(once:bool):
-	if once:
-		_span=_wait+1
-		_wait=0
-	else:_wait+=1
+func moved_street(crowd:bool,loose:bool):
+	for m in [[_crowd,crowd],[_loose,loose]]:
+		if m[1]:m[0].assign([m[0][1]+1,0])
+		else:m[0][1]+=1
 
 ## Before an update or an input: everything back to its true place.
 func back():
@@ -101,6 +102,7 @@ func mark():
 		kept[n]=m
 	_moving=kept
 	_views=[_views[1],view]
+	_held=[_held[1],g.magic.held]
 	_fov=[_fov[1],g.camera.fov,g.camera.fov]
 	var c:Array=_moving[g.camera]
 	if cut or c[0].basis.z.dot(c[1].basis.z)<TURN or c[0]==c[1]:
@@ -116,7 +118,8 @@ func show():
 	var steps:=_steps
 	_steps=0
 	part=Engine.get_physics_interpolation_fraction()
-	street=clampf(1.+(_wait-1.+part)/_span,0.,1.)
+	street=minf((_crowd[1]+part)/_crowd[0],1.) # evenly over all the updates it rests
+	rubble=clampf(1.+(_loose[1]-1.+part)/_loose[0],0.,1.)
 	for n in _moving:
 		if !is_instance_valid(n) or !n.visible:continue
 		var m:Array=_moving[n]
@@ -168,14 +171,21 @@ func _effects():
 	at-=slip-Vector3.UP
 	RenderingServer.global_shader_parameter_set("slip",Vector4(slip.x,slip.y,slip.z,0.))
 	RenderingServer.global_shader_parameter_set("slip_at",Vector4(at.x,at.y,at.z,wide))
+	var held:=Vector3.ZERO
+	if _held[0]!=null and _held[1]!=null:
+		held=(_held[0]-_held[1])*(1.-part)
+		var spot:Vector3=at-Vector3.UP+_held[1]
+		RenderingServer.global_shader_parameter_set("held_at",Vector4(spot.x,spot.y,spot.z,0.))
+	RenderingServer.global_shader_parameter_set("held",Vector4(held.x,held.y,held.z,0.))
 	for pool in [fx.sparks,fx.puffs]:pool.look.set_shader_parameter("now",fx.time-(1.-part)*fx.pace)
-	if slip.length_squared()<.000004:return
+	if slip.length_squared()+held.length_squared()<.000004:return
 	for o in fx.lights+fx.auras.values():
 		if !o.visible or _moving.has(o):continue
 		var w:=1.-smoothstep(NEAR*wide,FAR*wide,o.position.distance_to(at))
 		if w<=0.:continue
 		_carried.append([o,o.position])
 		o.position+=slip*w
+		if held and o==fx.auras.get("charge"):o.position+=held
 
 func _pose(s:Skeleton3D,steps:int):
 	var l:Limbs=_limbs.get(s)

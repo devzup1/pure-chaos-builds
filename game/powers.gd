@@ -13,6 +13,7 @@ var phase=0.
 var muzzle=Vector3.ZERO
 var charging=false
 var charge=0.
+var held=null # where the charge is, seen from her. Null without one
 const SHOT_WINDUP_GAIN:=.7
 var hold_action=""
 var grab=null
@@ -591,11 +592,13 @@ func shoot(pos:Vector3,big:bool,seek=null):
 	g.punch=maxf(g.punch,4. if big else .7)
 
 ## way is the direction of the shot. What it hits is sent along it. A blast without one lifts everything around it.
-func impact(pos:Vector3,radius:float,push:float,weight:float,way:=Vector3.ZERO,charged:=false):
+func impact(pos:Vector3,radius:float,push:float,weight:float,way:=Vector3.ZERO,charged:=false,bolt:=false):
 	if g.wanted.doom:g.wanted.doom.blast_contact(pos,radius,weight)
 	var center=pos
 	if center.y<.2:center.y=.2
-	fx.blast(center,radius,fx.CRIMSON,weight)
+	if charged:fx.erupt(center,radius,weight)
+	elif bolt:fx.snap(center,radius,weight)
+	else:fx.blast(center,radius,fx.CRIMSON,weight)
 	var near=center.distance_to(g.camera.global_position)
 	if weight>1.3 and near<45.:
 		# The camera supplies impact recoil. Repeated ranged impacts must
@@ -641,14 +644,22 @@ func _draw_charge(hands:Vector3):
 	var radius:float=.123+charge*.35
 	var point:=hands+view.x*.12
 	point+=ahead*(maxf(_charge_plane(ahead),hands.dot(ahead)+.1)+radius-point.dot(ahead))
-	fx.orb("charge",point,radius,1,fx.CRIMSON,.85)
-	fx.flash(point,1.8+charge*4.,fx.CRIMSON,.74)
-	fx.ring(point,.27+charge*.46,ahead,.014,fx.GOLD,.97,true)
-	for i in 3:
-		# Gather into the plane of the sigil. Unbounded depth here lets
-		# random sparks cross the back of the costume.
-		var v:=view*Vector3(randfn(0,.63),randfn(0,.63),randf_range(-radius*.6,radius*.6))
-		fx.mote(point+v,-v*4.,.24,.24)
+	held=point-g.hero.position
+	fx.core("charge",point,radius)
+	fx.flash(point,1.1+charge*2.2,fx.SCARLET,.5)
+	fx.seal(point,.36+charge*.64,ahead,.018,fx.EMBER.lerp(fx.SCARLET,.55),.97)
+	for arm in 5:
+		# Threads wind into the ball, in the plane of the seal.
+		var prev:=Vector3.INF
+		for j in 6:
+			var u:=j/5.
+			var way:float=arm*TAU/5.-t*5.-u*2.3
+			var to:=point+(view.x*cos(way)+view.y*sin(way))*radius*lerpf(1.,2.05+.25*sin(t*9.+arm*2.),u)
+			if j:fx.line(prev,to,.013+.012*charge,fx.EMBER if arm%2 else fx.SCARLET,(1.-u)*.95)
+			prev=to
+	if randf()<fx.pace*30.:
+		var v:=view*Vector3(randfn(0,.6),randfn(0,.6),0.)
+		fx.mote(point+v,-v*4.,.14,.24,fx.EMBER)
 
 ## Cosmetic only. A spent bolt cannot hit anything while its glow dies away.
 func _fade_bolts(dt:float):
@@ -661,9 +672,8 @@ func _fade_bolts(dt:float):
 		var opacity:=1.-smoothstep(0.,1.,u)
 		var at:Vector3=bolt.end+bolt.dir*(2.4*(1.-pow(1.-u,4.)))
 		var radius:=.135*sqrt(opacity)
-		fx.orb("spent_bolt"+str(i),at,radius,1,fx.CRIMSON,opacity)
-		fx.flash(at,radius*16.,fx.CRIMSON,opacity)
-		fx.line(at,at-bolt.dir*4.*opacity,radius*.51,fx.CRIMSON,opacity)
+		fx.core("spent_bolt"+str(i),at,radius,1.,opacity)
+		fx.comet("spent_tail"+str(i),at,bolt.dir,4.*opacity,radius*4.6,opacity)
 		bolt.age+=dt
 
 func projectiles(dt):
@@ -725,14 +735,11 @@ func projectiles(dt):
 		if collided or m[2]<=0. or m[5]<=0.:
 			if collided:
 				if m[4]:g.frame_watch.mark("charged_impact",point)
-				impact(point,m[3],m[3]*(3.4 if m[4] else 2.6),1.6 if m[4] else .51,m[1].normalized(),m[4])
+				impact(point,m[3],m[3]*(3.4 if m[4] else 2.6),1.6 if m[4] else .51,m[1].normalized(),m[4],primary)
 				if m[4]:
 					# Use the radius recorded at launch, even after charge has reset.
 					var power=clampf((m[3]-4.5)/9.,0.,1.)
 					sfx.cue("blast",point,.72+.28*power,1.12-.31*power)
-					fx.wave(point,m[3]*1.35,fx.LILAC,.5+.3*power)
-					fx.surge(point,m[3]*.6)
-					if power>.55:fx.spire(point,m[3]*.32,m[3]*1.5,fx.CRIMSON,.9)
 				elif bolt_hit_rest<=0.:
 					sfx.cue("hit",point,.48,1.23 if m[3]<3. else .98)
 					bolt_hit_rest=.074
@@ -750,38 +757,32 @@ func projectiles(dt):
 				travel=minf(travel,b.dot(along)-_charge_plane(along))
 				if travel<.02:continue
 			var r:=minf(.34,travel) if m[4] else .135
-			fx.orb("shot"+str(i),b,r,1)
-			fx.flash(b,r*16.)
-			fx.line(b,b-along*minf(travel,m[1].length()*.039),r*.51)
-			if i<24 and !fx.blind:
-				# A smoky wake that snakes behind the head.
-				var wake=PackedVector3Array()
-				var lift_=along.cross(g.camera.global_basis.x)
-				for j in 5:
-					var back=minf(travel,(.9 if m[4] else .62)*j)
-					wake.append(b-along*back+lift_*sin(back*2.1-t*17.+i)*r*.42*j)
-				fx.ribbon(wake,r*(1.5 if m[4] else 1.9),fx.CRIMSON if i%2 else fx.CRIMSON.lerp(fx.LILAC,.45),.8,m[4])
-			if !fx.blind and (m[4] or m.size()>6 and m[6] and awake>0.):
+			fx.comet("tail"+str(i),b,along,minf(travel,5.6 if m[4] else 4.4),r*(4.4 if m[4] else 4.6),1.,travel)
+			fx.core("shot"+str(i),b,r,.35 if m[4] else 1.)
+			fx.flash(b,r*(8. if m[4] else 9.),fx.SCARLET,.7)
+			if !fx.blind and i<24:
+				# Threads wind round the flame and open out behind it.
 				var side=along.cross(Vector3.UP if absf(along.y)<.97 else Vector3.BACK).normalized()
 				var across=along.cross(side)
-				for arm in 2:
+				for arm in (3 if m[4] else 1):
 					var prev=b
-					for j in 8:
-						if .54*j>travel:break
-						var q=j*.76+t*14.+arm*PI
-						var to=b-along*(.54*j)+(cos(q)*side+sin(q)*across)*r*(1.1+.07*j)
-						fx.line(prev,to,r*.084,fx.GOLD if arm else fx.CRIMSON,.94-.1*j)
+					for j in range(1,17):
+						if .25*j>travel:break
+						var q=j*.31+t*22.+arm*TAU/3.
+						var to=b-along*(.25*j)+(cos(q)*side+sin(q)*across)*r*(.7+.08*j)
+						fx.line(prev,to,r*.07,fx.EMBER if arm!=1 else fx.SCARLET,.9-.05*j)
 						prev=to
 			var life:=.31
 			if m[4]:
 				# A slow spark can be overtaken even when its parent is clear.
 				var closing:float=maxf(0.,g.body.velocity.dot(along))+m[1].length()*.036
 				life=minf(life,travel/closing)
-			if life>.025:fx.mote(b,-m[1]*.036,r*5.,life)
+			if life>.025 and randf()<dt*60.:fx.mote(b,-m[1]*.05+Vector3(randfn(0.,1.),randfn(0.,1.),randfn(0.,1.)),r*1.1,life,fx.EMBER,3.)
 	if !fading_bolts.is_empty():_fade_bolts(dt)
 
 func step(dt:float,real_dt:float):
 	t+=dt
+	held=null
 	bolt_hit_rest=maxf(0.,bolt_hit_rest-real_dt)
 	miss_rest=maxf(0.,miss_rest-real_dt)
 	thunder_rest=maxf(0.,thunder_rest-real_dt)

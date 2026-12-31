@@ -13,6 +13,7 @@ class Item:
 	var gone := false
 	var loose := false
 	var sinking := false
+	var water_drift
 	var carried := false
 	var past : Transform3D # where it was one update ago, while loose or carried
 	var moved := false
@@ -479,7 +480,10 @@ func shape_of(it:Item) -> Vector3:
 	return _meshes[it.kind][0].get_aabb().size*it.xf.basis.get_scale()
 
 func bounds_of(it:Item) -> AABB:
-	return it.xf*_meshes[it.kind][0].get_aabb()
+	return it.xf*local_bounds(it)
+
+func local_bounds(it:Item) -> AABB:
+	return _meshes[it.kind][0].get_aabb()
 
 # Keep yaw and scale. Rotate the closest local face onto the ground so a
 # hollow chair or a table never balances on an empty corner of its box.
@@ -509,6 +513,7 @@ func mend(it:Item) -> void:
 	it.moved = false
 	it.loose = false
 	it.sinking = false
+	it.water_drift = null
 	it.gone = false
 	it.shattered = false
 	if it.owner and it.owner.has_method("restore_mount") and not it.owner.restore_mount(it):
@@ -572,9 +577,15 @@ func tick(dt:float) -> void:
 			continue
 		it.age += dt
 		if it.sinking:
-			it.vel = city.sinking_velocity(it.vel,dt)
-			it.xf.origin += it.vel*dt
-			if bounds_of(it).end.y < city.HIDDEN_BY_WATER:
+			if not it.water_drift.settled:
+				var box:=bounds_of(it)
+				var base:=box.get_center()
+				base.y=box.position.y
+				it.vel=it.water_drift.step(base,box.size.y,it.vel,dt)
+				it.vel=it.water_drift.constrain(city,it.xf,local_bounds(it),it.vel,dt)
+				it.xf.origin+=it.vel*dt
+				if it.water_drift.settled:it.vel=Vector3.ZERO
+			if city.out_of_sight_underwater(bounds_of(it)):
 				drop([it])
 				loose.remove_at(i)
 			continue
@@ -605,8 +616,10 @@ func tick(dt:float) -> void:
 			from.y = bounds.position.y
 			var foot := projected.get_center()
 			foot.y = projected.position.y
-			if city.enter_water(from,foot,clampf(.4+projected.size.length()*.13,.45,1.6)):
+			if city.enter_water(from,foot,clampf(.4+projected.size.length()*.13,.45,1.6),true):
 				it.xf.origin = o
+				it.water_drift=city.shore_drift(foot,projected.size.y)
+				it.xf.origin.y+=maxf(0.,city.SEA-.16-foot.y)
 				it.vel *= Vector3(.18,1.,.18)
 				it.sinking = true
 				continue
@@ -688,13 +701,16 @@ func _faded(it:Item) -> Color:
 
 ## Rewrites the instance buffers. Skipped while the view is still and nothing moves.
 var part := 1.0 # where the picture lies between the last two updates
+var carried_part := 1.0 # the same for what the crowd moves
 var _held : Array[Item] = []
 
 ## Before an update moves them.
-func remember() -> void:
+func remember_carried() -> void:
 	for it in _held:
 		it.carried = false
 	_held.clear()
+
+func remember() -> void:
 	for it in loose:
 		it.past = it.xf
 
@@ -706,9 +722,10 @@ func carry(it:Item) -> void:
 	_held.append(it)
 
 func _shown(it:Item) -> Transform3D:
-	if part >= 1.0 or it.past.origin.distance_squared_to(it.xf.origin) > 16.0:
+	var f := carried_part if it.carried else part
+	if f >= 1.0 or it.past.origin.distance_squared_to(it.xf.origin) > 16.0:
 		return it.xf
-	return it.past.interpolate_with(it.xf,part)
+	return it.past.interpolate_with(it.xf,f)
 
 func draw(cam:Camera3D,spare:=true) -> void:
 	begin_draw(cam,spare,false)

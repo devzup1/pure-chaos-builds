@@ -78,6 +78,7 @@ class Citizen extends Node3D:
 	var mode:=0.           # 0 calm, 1 afraid, 2 aiming, 3 thrown
 	var free_fall:=false
 	var sinking:=false
+	var water_drift
 	var airborne:=0.
 	var vel:=Vector3.ZERO
 	var buoyancy:=0.
@@ -208,6 +209,8 @@ var _walkspace:Walkspace
 var _rng:=RandomNumberGenerator.new()
 var _clock:=0.
 var _beat:=0
+var _plans:=0
+var halved:=false # moved every other update: what is spread over updates then takes half as many
 var _walkers:={}
 var _moving:Array[Citizen]=[]
 var _kerb:={}
@@ -717,6 +720,7 @@ func _flat(v:Vector3)->Vector3:
 func _reset(a:Citizen):
 	a.world_hold=0
 	a.sinking=false
+	a.water_drift=null
 	a.collateral=false
 	a.flung=-9.
 	if a.kind=="car":vehicle_motion.reset(a)
@@ -1016,13 +1020,24 @@ func _retire(a:Citizen):
 ## A falling body can be held above the bay. Only a released body entering
 ## the water starts a splash and leaves the normal collision simulation.
 func sink(a:Citizen,old:Vector3)->bool:
-	if a.position.y>_city.SEA:return false
+	var contact:=a.position
+	if contact.y>_city.SEA:
+		# The uphill wheel can stop a broad hull a little above the waterline
+		# while its centre is already over wet sand. Require actual contact.
+		if a.kind!="car" or not is_finite(a.floor_hit_y) or contact.y>_city.SEA+.25:return false
+		contact.y=_city.SEA
 	var size:=clampf(.42+a.radius*.38+a.vel.length()*.015,.45,1.65)
-	if not _city.enter_water(old,a.position,size):return false
+	var floatable:=a.kind=="car" or a.item!=null
+	if not _city.enter_water(old,contact,size,floatable):return false
 	if a.order=="possess" and squad:squad.g.magic.unhost()
 	a.sinking=true
 	a.vel=Vector3(a.vel.x*.18,minf(a.vel.y,-3.),a.vel.z*.18)
 	if a.item:_carry(a)
+	if floatable:
+		var box:AABB=_city.kit.bounds_of(a.item) if a.item else a.vehicle_transform()*vehicle_motion.bounds(a)
+		a.water_drift=_city.shore_drift(a.position,box.size.y)
+		a.position.y+=maxf(0.,_city.SEA-.16-box.position.y)
+		if a.item:_carry(a)
 	_leave_post(a)
 	a.path.clear()
 	a.order=""
@@ -1035,15 +1050,33 @@ func sink(a:Citizen,old:Vector3)->bool:
 	return true
 
 func _submerge(a:Citizen,dt:float):
-	a.vel=_city.sinking_velocity(a.vel,dt)
-	a.position+=a.vel*dt
-	var top:=a.position.y+2.*a.height
-	if a.kind=="car":
-		top=(a.vehicle_transform()*vehicle_motion.bounds(a)).end.y
-	elif a.item:
-		_carry(a)
-		top=_city.kit.bounds_of(a.item).end.y
-	if top>_city.HIDDEN_BY_WATER:return
+	var drift=a.water_drift
+	if drift:
+		var local:AABB=_city.kit.local_bounds(a.item) if a.item else vehicle_motion.bounds(a)
+		if not drift.settled:
+			if not a.item:
+				# Ease onto the nearest side and pitch with the sloping seabed.
+				var upright:=Basis(Vector3.UP,a.rotation.y)*Basis(Vector3.BACK,roundf(a.rotation.z/(PI*.5))*PI*.5)
+				if not drift.floating:
+					var normal:Vector3=_city.Beach._normal(a.position.x,a.position.z)
+					upright=Basis(Quaternion(Vector3.UP,normal))*upright
+				a.basis=a.basis.orthonormalized().slerp(upright,1.-exp(-dt*3.8))
+				vehicle_motion.fit(a)
+			var xf:Transform3D=a.item.xf if a.item else a.vehicle_transform()
+			var box:=xf*local
+			var foot:=box.get_center()
+			foot.y=box.position.y
+			a.vel=drift.step(foot,box.size.y,a.vel,dt)
+			a.vel=drift.constrain(_city,xf,local,a.vel,dt)
+			a.position+=a.vel*dt
+			if drift.settled:a.vel=Vector3.ZERO
+			if a.item:_carry(a)
+		var pose:Transform3D=a.item.xf if a.item else a.vehicle_transform()
+		if not _city.out_of_sight_underwater(pose*local):return
+	else:
+		a.vel=_city.sinking_velocity(a.vel,dt)
+		a.position+=a.vel*dt
+		if a.position.y+2.*a.height>_city.HIDDEN_BY_WATER:return
 	# Retire the model only once the whole thing is out of sight. Never
 	# register a submerged wreck as a road obstacle or restore its footing.
 	a.visible=false
@@ -1204,7 +1237,7 @@ func _drive_plan(part:=-1):
 		var a:=cars[i]
 		if a.parked or a.war or a.free_fall or a.broken or a.moved or not a.visible:continue
 		# far away, four plans a second are enough
-		if part>=0 and (i/PARTS+_beat/8)%2 and a.position.distance_squared_to(_player)>4900.:continue
+		if part>=0 and (i/PARTS+_plans/4)%2 and a.position.distance_squared_to(_player)>4900.:continue
 		_plan_car(a,_moving)
 
 # How far a car reaches from its middle along a level direction.
@@ -2224,6 +2257,7 @@ func restore(target:Node3D):
 func _bind(a:Citizen,it:Object):
 	a.world_hold=0
 	a.sinking=false
+	a.water_drift=null
 	a.item=it
 	it.link=a
 	a.base=it.xf.basis
@@ -2245,6 +2279,7 @@ func _bind(a:Citizen,it:Object):
 func _unbind(a:Citizen):
 	a.world_hold=0
 	a.sinking=false
+	a.water_drift=null
 	if a.item:a.item.link=null
 	a.item=null
 	a.visible=false
@@ -2636,7 +2671,8 @@ func _inertia(a:Citizen)->float:
 	return clampf(a.radius*a.height*2.4,.28,2.65)
 
 func _impact(a:Citizen,old:Vector3):
-	if a.kind!="car" and a.damage_cd>.10:return
+	# Slow non-vehicles cannot hit anything. Skip building the spatial grid.
+	if a.kind!="car" and (a.damage_cd>.10 or a.vel.length_squared()<10.24*10.24):return
 	if not _grid_fresh:
 		_grid_fresh=true
 		_colliders.clear()
@@ -2773,7 +2809,7 @@ func _fall_motion(a:Citizen,dt:float):
 	# High up, the ground below is looked for less often. It is measured at once when something stopped the fall.
 	var ground:=a.landing_y
 	if held and a.position.y>1.5:ground=_city.street_y(a.position.x,a.position.z)
-	elif a.airborne<.05 or a.position.y>wish+.004 or (a.vel.y<=0. and a.position.y+a.vel.y*.12<ground+.6) or (_beat+a.slot)%4==0:ground=_city.floor_at(a.position+Vector3.UP*.13)
+	elif a.airborne<.05 or a.position.y>wish+.004 or (a.vel.y<=0. and a.position.y+a.vel.y*.12<ground+.6) or (_beat+a.slot)%(2 if halved else 4)==0:ground=_city.floor_at(a.position+Vector3.UP*.13)
 	a.landing_y=ground
 	if a.position.y<=ground and a.vel.y<=0.:
 		a.position.y=ground
@@ -2820,7 +2856,7 @@ func _impulse_before(a:Citizen,b:Citizen)->bool:
 ## Stagger casts above street level so unaffected street traffic pays nothing.
 func _check_footing(a:Citizen):
 	if a.free_fall or a.buoyancy>0. or a.position.y<.32:return
-	if a.order!="possess" and (_beat+a.slot)%4!=0:return
+	if a.order!="possess" and (_beat+a.slot)%(2 if halved else 4)!=0:return
 	if a.post.get("seat",false) and _spot_intact(a.post):return
 	if a.kind=="car" and vehicle_motion.support(self,a,.09)>-INF:return
 	var below:float=_city.floor_at(a.position+Vector3.UP*.18)
@@ -2913,6 +2949,15 @@ func _refresh():
 		_scatter_parked()
 
 var fight_lod:=false
+var _planned_early:=false
+
+# At 30 Hz the intermediate physics tick has no crowd movement. Use it
+# for the next group of drivers, without changing the planning rate.
+func plan_between_updates():
+	if _planned_early:return
+	_drive_plan(_plans%PARTS)
+	_plans+=1
+	_planned_early=true
 var strained:=false # the machine is falling behind: far people and loose limbs get less
 func tick(dt:float,player:Vector3,combat:bool):
 	_player=player
@@ -2942,7 +2987,11 @@ func tick(dt:float,player:Vector3,combat:bool):
 		_fill_spots()
 		_spot_delay=.6 if strained or fight_lod else .3
 	# a quarter of the drivers every other step, each of them eight times a second
-	if _beat%2==0:_drive_plan(_beat/2%PARTS)
+	if _planned_early:
+		_planned_early=false
+	elif halved or _beat%2==0:
+		_drive_plan(_plans%PARTS)
+		_plans+=1
 	_beat+=1
 	reactive.start()
 	reactive.clock=_clock
@@ -2976,6 +3025,9 @@ func tick(dt:float,player:Vector3,combat:bool):
 				every=2 if far<900. else (3 if far<3600. else 6)
 			elif fight_lod and every>1 and not a.hostile and not a.free_fall:
 				every=3 if far<3600. else 6
+			if halved:every=(every+1)/2
+			if fight_lod and halved and far>3600. and a.order=="" and !a.hostile and !a.rig and !a.grappled and a.ragtime<=0.:
+				every=4 if far<8100. else 5
 			if (_beat+a.slot)%every:continue
 			_walk(a,a.owed)
 			if not a.company.is_empty():_unmix(a,a.owed)

@@ -51,7 +51,8 @@ const LIMITS=[0,30,60,90,120,144,165,240]
 # tab, setting: where its value lives in the game, its choices or its range [from, to, step], and what it does
 const SETTINGS={
 	"Display":{
-		"Fullscreen":["fullscreen",YN,"Fills the whole screen. Off puts the game in a window."],
+		"Display mode":["display_mode",["Windowed","Borderless","Fullscreen"],"Borderless fills the desktop and makes switching apps easy. Fullscreen requests exclusive display access."],
+		"Resolution":["resolution",["Auto","960 × 540","1280 × 720","1280 × 800","1366 × 768","1600 × 900","1680 × 1050","1920 × 1080","1920 × 1200","2560 × 1080","2560 × 1440","2560 × 1600","3440 × 1440","3840 × 2160"],"Auto uses the desktop or window size. Lower resolutions reduce graphics load. The picture keeps its proportions and fits the screen."],
 		"Vertical sync":["vsync",YN,"Stops the picture from tearing. Your controls react slightly later."],
 		"Frame rate limit":["fps_limit",["Off","30","60","90","120","144","165","240"],"The most frames per second the game will draw. A limit you can hold all the time feels steadier and keeps the graphics card cooler."],
 		"Show frame rate":["fps_visible",YN,"Shows the frames per second while you play."],
@@ -160,8 +161,23 @@ class Pins extends Control:
 		ui.draw_pins(Rect2(-ui.offset/ui.ratio,ui.size/ui.ratio))
 		ui.pen=ui
 
+## What has to follow every update: the map, the crosshair and what lies over the whole picture. The rest of the
+## display is mostly text, costs far more to draw and is only read, so it is drawn again less often.
+class Live extends Control:
+	var ui
+	func _draw():
+		if !ui.g or ui.g.page!="play":return
+		draw_set_transform(ui.offset,0.,Vector2.ONE*ui.ratio)
+		ui.pen=self
+		ui.draw_live(Rect2(-ui.offset/ui.ratio,ui.size/ui.ratio))
+		ui.pen=ui
+
+const READ_EVERY:=.05 # seconds between two drawings of the text and icons
 var pen:CanvasItem=self
 var pins:=Pins.new()
+var live:=Live.new()
+var _unread:=0.
+var _mode:=[]
 
 func setup():
 	note_body.clip_contents=true
@@ -173,6 +189,11 @@ func setup():
 	pins.mouse_filter=MOUSE_FILTER_IGNORE
 	add_child(pins)
 	pins.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	live.ui=self
+	live.mouse_filter=MOUSE_FILTER_IGNORE
+	live.show_behind_parent=true
+	add_child(live)
+	live.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	marks.setup(self)
 	lesson.setup(self)
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -218,7 +239,14 @@ func _process(dt):
 	if g.wheel:update_pick()
 	lesson.tick(dt)
 	# In play the numbers change with the simulation step, not with every picture. What marks a place in the city does.
-	if g.page!="play" or (g.spare if g.glide.on else g.seconds!=_shown_at):queue_redraw()
+	_unread+=dt
+	if g.page!="play" or (g.spare if g.glide.on else g.seconds!=_shown_at):
+		live.queue_redraw()
+		var mode:=[g.page,g.show_hud,_lively()]
+		if mode[2] or mode!=_mode or _unread>=READ_EVERY-.004:
+			_unread=0.
+			_mode=mode
+			queue_redraw()
 	_shown_at=g.seconds
 	pins.queue_redraw()
 
@@ -394,6 +422,7 @@ func chosen(s:String)->int:
 ## A choice that this computer or another setting rules out.
 func barred(s:String,k:int)->bool:
 	match s:
+		"Resolution":return !g.resolution_fits(k)
 		"Upscaling":return k==2 and !g.Upscaling.has_dlss()
 		"Upscaling quality":return g.Upscaling.usable(g.upscaler)==0
 		"Ray tracing":return k==1 and !g.rays.working()
@@ -432,7 +461,7 @@ func cells(r:Rect2,names:Array)->Array:
 	var x:=KNOB.position.x
 	for s in names:
 		var w:=maxf(120. if names.size()<4 else 86.,bold.get_string_size(s,HORIZONTAL_ALIGNMENT_LEFT,-1,22).x+26.)
-		out.append(Rect2(x,r.position.y+KNOB.position.y,w,KNOB.size.y))
+		out.append(Rect2(x,r.get_center().y-22.,w,44.))
 		x+=w
 	return out
 
@@ -440,6 +469,14 @@ func cells(r:Rect2,names:Array)->Array:
 func touch(press:bool):
 	var s:String=labels[row]
 	var o:=spec(s)
+	if s=="Resolution":
+		if press:
+			for dir in [-1,1]:
+				if _res_arrow(boxes[row],dir).has_point(pointer):
+					nudge(s,dir)
+					sound()
+					break
+		return
 	if o[1][0] is String:
 		var spots:=cells(boxes[row],o[1])
 		for k in spots.size():
@@ -455,6 +492,9 @@ func touch(press:bool):
 	slide(s,lerpf(o[1][0],o[1][1],clampf(u,0.,1.)))
 	if !is_equal_approx(was,g.get_indexed(o[0])):sound()
 
+func _res_arrow(r:Rect2,dir:int)->Rect2:
+	return Rect2(KNOB.position.x+(300. if dir>0 else 0.),r.get_center().y-22.,64.,44.)
+
 func draw_settings():
 	header("Settings","PREFERENCES")
 	tabs.clear()
@@ -469,7 +509,7 @@ func draw_settings():
 		var at:=Vector2(142. if i==0 else 200.+SETTINGS.size()*190.,262.)
 		if g.gamepad:g.pad.draw(self,[JOY_BUTTON_LEFT_SHOULDER,JOY_BUTTON_RIGHT_SHOULDER][i],at,32.)
 		else:txt(["Q","E"][i],at+Vector2(0,7),20,A,bold,1)
-	var pitch:=63 if labels.size()>9 else 70
+	var pitch:=57 if labels.size()>10 else 63 if labels.size()>9 else 70
 	for i in labels.size()-1:_draw_setting(i,labels[i],Rect2(125,312+i*pitch,1150,pitch-6))
 	button(labels.size()-1,"Back",Rect2(125,890,360,56),"",26)
 	_explain()
@@ -485,6 +525,16 @@ func _draw_setting(i:int,s:String,r:Rect2):
 		rule(r.position,r.position+Vector2(0,r.size.y),RED,3.)
 	else:rule(Vector2(r.position.x,r.end.y+4),Vector2(r.end.x,r.end.y+4),Color(A,.13))
 	txt(s,Vector2(r.position.x+28,r.get_center().y+9),26,W if on else M,bold if on else regular)
+	if s=="Resolution":
+		for dir in [-1,1]:
+			var c:=_res_arrow(r,dir)
+			draw_rect(c,RED if c.has_point(pointer) else Color(.09,.055,.12,.93))
+			draw_rect(c,Color(A,.32),false,1.)
+			txt("<" if dir<0 else ">",c.get_center()+Vector2(0,8),23,W,bold,1)
+		var middle:=Rect2(KNOB.position.x+67.,r.get_center().y-22.,230.,44.)
+		draw_rect(middle,Color("b3163a"))
+		txt(o[1][chosen(s)],middle.get_center()+Vector2(0,8),22,W,bold,1)
+		return
 	if o[1][0] is String:
 		var spots:=cells(r,o[1])
 		var now:=chosen(s)
@@ -518,11 +568,11 @@ func _explain():
 	var up=g.Upscaling
 	var kind:int=up.usable(g.upscaler)
 	var traced:bool=g.rays.working()
-	var whole:=Vector2i(DisplayServer.window_get_size())
+	var whole:Vector2i=g.OUTPUT_SIZES[g.resolution] if g.resolution else DisplayServer.window_get_size()
 	var scale_:float=g.get_viewport().scaling_3d_scale
 	var temporal:bool=g.get_viewport().scaling_3d_mode==Viewport.SCALING_3D_MODE_FSR2
 	var drawn:=Vector2i(Vector2(whole)*scale_)
-	lines.append("Shown at %d × %d"%[whole.x,whole.y] if drawn!=whole else "The full size of the window")
+	lines.append("Output   %d × %d"%[whole.x,whole.y])
 	var rate:=roundi(DisplayServer.screen_get_refresh_rate())
 	if rate>0:lines.append("Your screen shows up to %d frames per second"%rate)
 	lines.append(["No sun shadows","Two shadow cascades","Four shadow cascades","Four shadow cascades"][g.quality]+", "+(["FXAA","FXAA","2× MSAA","4× MSAA"][g.quality] if !temporal else "edges smoothed over time"))
@@ -689,10 +739,10 @@ func activate(dir=1):
 	match g.page:
 		"game_over":
 			if row==0 and g.wanted.boss.fighting():g.retry_hulk()
-			elif row==0:g.Loading.travel(g,"Combat" if g.combat else "Sandbox",g.restart)
-			else:g.Loading.travel(g,labels[row],g.restart.bind(true))
+			elif row==0:g.Loading.travel(g,g.restart)
+			else:g.Loading.travel(g,g.restart.bind(true))
 		"title":
-			if row==0:g.Loading.travel(g,labels[row],g.new_game.bind(false))
+			if row==0:g.Loading.travel(g,g.new_game.bind(false))
 			elif row==1:g.switch_page("boss_select")
 			elif row==labels.size()-1:quit_game()
 			else:g.switch_page(["looks","options","keys","guide","changelog"][row-2])
@@ -700,7 +750,7 @@ func activate(dir=1):
 			if row==2:back()
 			else:
 				g.doom_selected=row==1
-				g.Loading.travel(g,labels[row],g.new_game.bind(true))
+				g.Loading.travel(g,g.new_game.bind(true))
 		"pause":
 			if row==0:back()
 			elif row<=4:g.switch_page(["looks","options","keys","guide"][row-1])
@@ -708,8 +758,8 @@ func activate(dir=1):
 				back()
 				if lesson.active:lesson.skip()
 				else:lesson.start(true)
-			elif row==6:g.Loading.travel(g,"Combat" if g.combat else "Sandbox",g.restart)
-			elif row==7:g.Loading.travel(g,labels[row],g.restart.bind(true))
+			elif row==6:g.Loading.travel(g,g.restart)
+			elif row==7:g.Loading.travel(g,g.restart.bind(true))
 			else:quit_game()
 		"looks":
 			if row==9:back()
@@ -974,6 +1024,30 @@ func draw_pins(full:Rect2):
 func _at(a)->Vector3:
 	return a.position if a.kind in ["boss","heli"] else a.between(g.glide.street).origin
 
+## Menus, scenes and what moves with the picture or runs against the clock are drawn at every update.
+func _lively()->bool:
+	if g.page!="play":return true
+	var doom=g.wanted.doom
+	return g.wheel or g.magic.cinema>0. or g.cinematic_view or g.life<=0. or (doom and (doom.locked or doom.escaping() or doom.attacks.grab.held))
+
+func draw_live(full):
+	var m=g.magic
+	if g.life<=0. or ((m.cinema>0. or g.cinematic_view) and !g.wheel):return
+	if g.lift_time>0.:pen.draw_rect(full,Color(0,0,0,clampf(sin(PI*g.lift_time/g.LIFT_SECONDS)*1.5,0.,1.)))
+	if !g.show_hud and !g.wheel:return
+	pen.draw_texture_rect(fade,full,false,Color(1.,1.,1.,.68))
+	if g.pain>0.:pen.draw_rect(full,Color(.85,0.,.08,g.pain*.32))
+	if g.wheel:return
+	g.minimap.draw(self,g,Vector2(full.position.x+156.,full.end.y-156.))
+	var color=RED if m.focus else W
+	arc(C,9,Color(DK,.55),3.)
+	arc(C,9,color,1.6)
+	pen.draw_circle(C,2.1,W)
+	if m.charging:
+		var ready:bool=m.charge>=1.
+		if ready:arc(C,22,Color(DK,.75),11.)
+		arc(C,22 if ready else 19,Color("ffd27a") if ready else RED,6. if ready else 3.,-PI/2.,TAU*m.charge-PI/2.)
+
 func hud(full):
 	var m=g.magic
 	_foes.clear()
@@ -987,10 +1061,7 @@ func hud(full):
 		draw_rect(Rect2(Vector2(full.position.x,full.end.y-h),Vector2(full.size.x,h)),Color.BLACK)
 		g.wanted.boss.card(self,full)
 		if !g.wheel:return
-	if g.lift_time>0.:draw_rect(full,Color(0,0,0,clampf(sin(PI*g.lift_time/g.LIFT_SECONDS)*1.5,0.,1.)))
 	if !g.show_hud and !g.wheel:return
-	draw_texture_rect(fade,full,false,Color(1.,1.,1.,.68))
-	if g.pain>0.:draw_rect(full,Color(.85,0.,.08,g.pain*.32))
 	if g.wheel:
 		draw_wheel(full)
 		if g.wanted.doom and g.wanted.doom.escaping():g.wanted.doom.escape_hud(self)
@@ -1007,8 +1078,6 @@ func hud(full):
 	star(Vector2(71,67),12,RED)
 	txt(area,Vector2(96,75),27,W,head)
 	txt(clock_text()+"     /     "+("COMBAT" if g.combat else "SANDBOX"),Vector2(98,109),15,M,bold)
-	var map_center:=Vector2(full.position.x+156.,full.end.y-156.)
-	g.minimap.draw(self,g,map_center)
 	if g.fps_visible:txt("%d FPS"%Engine.get_frames_per_second(),Vector2(full.end.x-44.,full.position.y+35.),18,W,bold,2)
 	if g.combat:
 		draw_rect(Rect2(98,135,245,6),DIM)
@@ -1028,14 +1097,6 @@ func hud(full):
 		else:center("Lift   /   %s  Up      %s  Down"%[g.label("ascend"),g.label("descend")],Vector2(960,820),24,W,bold)
 	if g.note_time>0. and !(g.wanted.doom and g.wanted.doom.escaping()):
 		center(g.note,Vector2(960,220 if g.wanted.boss.on else 115),26,Color(W,clampf(g.note_time*3.,0.,1.)),bold)
-	var color=RED if m.focus else W
-	arc(C,9,Color(DK,.55),3.)
-	arc(C,9,color,1.6)
-	draw_circle(C,2.1,W)
-	if m.charging:
-		var ready:bool=m.charge>=1.
-		if ready:arc(C,22,Color(DK,.75),11.)
-		arc(C,22 if ready else 19,Color("ffd27a") if ready else RED,6. if ready else 3.,-PI/2.,TAU*m.charge-PI/2.)
 	draw_bindings(full)
 	lesson.draw()
 

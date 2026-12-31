@@ -20,6 +20,7 @@ namespace PureChaos
         private readonly Button checkPC;
         private Button[] modes;
         private Label standardMode;
+        private int rowHeight;
 
         internal OptionsPage(float scale, Preferences prefs, Action back, Action checkHardware)
             : base(scale, "Settings", back)
@@ -41,6 +42,7 @@ namespace PureChaos
 
         private void SelectTab(int tab)
         {
+            rowHeight = tab == 0 ? 41 : 46;
             for (int i = 0; i < tabs.Length; i++) Mark(tabs[i], i == tab);
             while (content.Controls.Count > 0) content.Controls[0].Dispose();
             checkPC.Visible = tab == 0;
@@ -59,23 +61,65 @@ namespace PureChaos
 
         private void Display()
         {
-            Toggle(0, "Fullscreen", "graphics", "fullscreen", true);
-            Toggle(1, "Vertical sync", "graphics", "vsync", true);
-            Choose(2, "Frame rate limit", "graphics", "fps_limit", "0",
+            Choose(0, "Display mode", "graphics", "display_mode",
+                settings.Get("graphics", "fullscreen", "true") == "false" ? "0" : "2",
+                new[] { "Windowed", "Borderless", "Fullscreen" });
+            Resolution();
+            Toggle(2, "Vertical sync", "graphics", "vsync", true);
+            Choose(3, "Frame rate limit", "graphics", "fps_limit", "0",
                 new[] { "Off", "30", "60", "90", "120", "144", "165", "240" },
                 new[] { "0", "30", "60", "90", "120", "144", "165", "240" });
-            Toggle(3, "Show frame rate", "graphics", "fps_visible", false);
-            Choose(4, "Graphics quality", "graphics", "quality", "2",
+            Toggle(4, "Show frame rate", "graphics", "fps_visible", false);
+            Choose(5, "Graphics quality", "graphics", "quality", "2",
                 QualityNames);
-            Choose(5, "Upscaling", "graphics", "upscaler", "0",
+            Choose(6, "Upscaling", "graphics", "upscaler", "0",
                 UpscalerNames);
-            modes = Choose(6, "Upscaling quality", "graphics", "upscale_mode", "1",
+            modes = Choose(7, "Upscaling quality", "graphics", "upscale_mode", "1",
                 ModeNames);
             standardMode = TextAt(content, "Select AMD FSR 2.2 or NVIDIA DLSS to choose a quality mode.",
-                210, 6 * 46 + 6, 530, 34, 14, Muted);
-            Toggle(7, "Motion blur", "graphics", "motion_blur", true);
-            Toggle(8, "Ray tracing", "graphics", "ray_tracing", false);
+                210, 7 * 41 + 4, 530, 34, 14, Muted);
+            Toggle(8, "Motion blur", "graphics", "motion_blur", true);
+            Toggle(9, "Ray tracing", "graphics", "ray_tracing", false);
             RefreshUpscaling();
+        }
+
+        // The stored index stays the same even on a smaller monitor.
+        private void Resolution()
+        {
+            string[] sizes = { "Auto", "960x540", "1280x720", "1280x800", "1366x768", "1600x900",
+                "1680x1050", "1920x1080", "1920x1200", "2560x1080", "2560x1440", "2560x1600",
+                "3440x1440", "3840x2160" };
+            var desktop = Screen.PrimaryScreen.Bounds;
+            var choices = new System.Collections.Generic.List<int> { 0 };
+            for (int i = 1; i < sizes.Length; i++)
+            {
+                var dim = sizes[i].Split('x');
+                if (int.Parse(dim[0]) <= desktop.Width && int.Parse(dim[1]) <= desktop.Height)
+                    choices.Add(i);
+            }
+            int stored;
+            int.TryParse(settings.Get("graphics", "resolution", "0"), out stored);
+            int current = Math.Max(0, choices.IndexOf(stored));
+            TextAt(content, "Resolution", 14, 45, 190, 34, 16, Ivory);
+            var previous = ButtonAt(content, "<", 210, 45, 62, 34, 17);
+            var next = ButtonAt(content, ">", 486, 45, 62, 34, 17);
+            var display = TextAt(content, "", 275, 45, 208, 34, 16, Ivory);
+            display.Name = "resolution";
+            display.BackColor = Color.FromArgb(152, 23, 53);
+            display.TextAlign = ContentAlignment.MiddleCenter;
+            previous.Name = "resolution_previous";
+            next.Name = "resolution_next";
+            previous.AccessibleName = "Previous resolution";
+            next.AccessibleName = "Next resolution";
+            Action<int> advance = delegate(int delta)
+            {
+                current = (current + choices.Count + delta) % choices.Count;
+                display.Text = sizes[choices[current]].Replace("x", " × ");
+                if (delta != 0) settings.Set("graphics", "resolution", choices[current].ToString(CultureInfo.InvariantCulture));
+            };
+            previous.Click += delegate { advance(-1); };
+            next.Click += delegate { advance(1); };
+            advance(0);
         }
 
         private void RefreshUpscaling()
@@ -141,7 +185,7 @@ namespace PureChaos
         private Button[] Choose(int row, string label, string section, string key, string fallback,
                                 string[] labels, string[] values = null)
         {
-            int y = row * 46 + 6;
+            int y = row * rowHeight + (rowHeight == 41 ? 4 : 6);
             TextAt(content, label, 14, y, 190, 34, 16, Ivory);
             var buttons = new Button[labels.Length];
             string current = settings.Get(section, key, fallback);
@@ -161,6 +205,7 @@ namespace PureChaos
                 button.Click += delegate
                 {
                     settings.Set(section, key, value);
+                    if (key == "display_mode") settings.Set(section, "fullscreen", index == 0 ? "false" : "true");
                     for (int n = 0; n < buttons.Length; n++) Mark(buttons[n], n == index);
                     if (key == "upscaler") RefreshUpscaling();
                 };

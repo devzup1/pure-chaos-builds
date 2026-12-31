@@ -477,6 +477,13 @@ func burn():
 	g.city.burn_down()
 	g.pop.clear_ruins()
 
+## Takes the city away evenly over the seconds that are left, while something hides it.
+func flatten(left:float,dt:float,within:=INF):
+	var share:=minf(1.,dt/maxf(dt,left))
+	burn()
+	g.city.burn_on(ceili(g.city.burning.size()*share))
+	level(ceili(demolition.size()*share),within)
+
 ## Takes away the next few houses, from the middle outwards, but none that reaches further out than within.
 func level(count:int,within:=INF):
 	for i in mini(count,demolition.size()):
@@ -488,8 +495,7 @@ func level(count:int,within:=INF):
 		rig.pile(structure,Vector3(c.x,0.,c.y),structure.rect.size,true)
 
 func aftermath():
-	burn()
-	level(demolition.size())
+	flatten(0.,1.)
 	destroyed=true
 	rig.district.visible=false
 	scene=""

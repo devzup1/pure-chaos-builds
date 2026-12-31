@@ -40,6 +40,8 @@ class Giant extends "res://population.gd".Citizen:
 var g
 var unit:Giant
 var rig
+var gamma=preload("res://gamma.gd").new()
+var _loud:=0.                # how hard the first roar shakes the camera and smears the picture
 var on:=false                # it is here, in a scene or in the fight
 var scene:=""                # arrive, end
 var time:=0.
@@ -85,6 +87,8 @@ var rng:=RandomNumberGenerator.new()
 func setup(main):
 	g=main
 	wrath.setup(self)
+	g.add_child(gamma)
+	gamma.setup(g)
 	rng.randomize()
 
 func _build():
@@ -129,10 +133,14 @@ func hide():
 	if scene!="":g.magic.cinema=0.
 	if banner:banner.hide()
 	if wall:wall.visible=false
+	gamma.clear()
 	if g and g.sound:g.sound.stop_hulk()
 	if g and g.fx:
 		g.fx.haze=1.
 		g.fx.stage=null
+		g.shock.tint=g.shock.CHAOS
+		_loud=0.
+		_deafen(0.)
 		g.city.stage=Vector3.INF
 	if rig:
 		rig.end_arrival()
@@ -306,6 +314,7 @@ func _arrival(dt:float):
 	var face:Vector3=-unit.basis.z
 	var at:Vector3=banner.position
 	banner.pose(time)
+	if time>REVEAL+.05:banner.visible=false # the flash covers the change
 	if _due(0,.80):
 		g.wanted.burst(at+face*6.5+Vector3.UP*.35,4.8,22.,0.)
 		g.fx.kick=.20
@@ -320,37 +329,41 @@ func _arrival(dt:float):
 		g.fx.dust(at,1.2,4)
 	if _due(3,4.53):
 		g.sound.cue("rumble",at,.68,.76)
-		g.fx.wave(at+Vector3.UP*.19,2.,GAMMA,.75)
+		gamma.crack(at+face*.5,1.7)
 	# his pulse, out of control: every beat runs through the street and cracks it
 	for i in 3:
 		if _due(4+i,[4.86,5.27,5.6][i]):
 			var hard:=.5+.25*i
 			g.sound.cue("pulse",at,.9+.1*i,.62-.05*i)
 			g.sound.cue("masonry",at,.4+.2*i,.7)
-			g.fx.wave(at+Vector3.UP*.15,5.+4.*i,GAMMA,.5)
+			gamma.crack(at+face*.5,2.6+1.7*i)
+			g.shock.boom(heart(),.16+.07*i,.55)
 			g.fx.dust(at,2.+1.2*i,4+2*i)
 			g.city.damage(at+face*1.4+Vector3.UP*.1,1.6+.7*i,12.+5.*i)
 			g.fx.kick=maxf(g.fx.kick,.08+.05*i)
 			g.pop.panic(at,24.+12.*i)
 	if time>4.6 and time<8.65:
 		var charge:=smoothstep(4.6,5.92,time)*(1.-smoothstep(6.22,8.65,time))
-		var heart:=at+Vector3.UP*1.05+face*.45
+		var chest:=heart()
 		var swell:=smoothstep(5.57,5.99,time)*(1.-smoothstep(6.16,6.79,time))
-		g.fx.light(heart+face*1.2,1.+3.4*charge,6.,GAMMA)
-		g.fx.flash(heart,2.+5.*swell,GAMMA,.16*charge+.72*swell)
-		for i in 3:
-			var u:=time*3.+i*TAU/3.
-			var arc:=Vector3(cos(u),0.,sin(u))
-			g.fx.mote(heart+arc*(.8+charge)+Vector3.DOWN,Vector3.UP*(2.+charge*3.)-arc,.04+.09*charge,.46,GAMMA)
-		if rng.randf()<dt*12.*charge:g.fx.lightning(heart,at+face+Vector3(rng.randf_range(-3.,3.),.1,rng.randf_range(-3.,3.)),.035,GAMMA,.18)
+		g.fx.light(chest+face*1.2,1.+3.4*charge,6.,GAMMA)
+		g.fx.flash(chest,1.4+3.*swell,GAMMA,.5*swell)
+		gamma.dose=maxf(gamma.dose,.25+.75*charge)
+		for i in 2: # it gathers in him
+			var way:=Vector3(rng.randfn(0.,1.),rng.randfn(0.,.7),rng.randfn(0.,1.)).normalized()
+			if time<REVEAL and rng.randf()<dt*70.*charge:g.fx.mote(chest+way*2.6,-way*5.2,rng.randf_range(.03,.07),.46,gamma.PALE)
+		gamma.fume(chest,.7 if time<REVEAL else 1.6,charge,dt)
 	if _due(7,REVEAL):
 		# it breaks out of him: the wall at his back goes, and the street in front
 		unit.visible=true
 		rig.snap_to("hunch")
 		rig.play("grow")
 		_quake(at+Vector3.UP*1.4-face*1.6,[[0.,6.5,48.],[.1,10.,38.]],1.1)
-		g.fx.blast(at+Vector3.UP*1.28,5.,GAMMA,1.)
-		g.fx.spire(at,2.6,17.,GAMMA,1.1)
+		gamma.xray()
+		gamma.burst(at+Vector3.UP*1.28,7.,1.)
+		gamma.wall(at,19.,.9,5.)
+		gamma.crack(at+face*.5,9.)
+		g.fx.shake(.16)
 		_throw_out(at,17.,30.)
 		g.sound.cue("blast",at,1.,.62)
 		g.sound.cue("thunder",at,.9,.7)
@@ -359,7 +372,12 @@ func _arrival(dt:float):
 	_size+=_size_v*minf(dt,.03)
 	var grow:=clampf((_size-.53)/.47,0.,1.)
 	unit.position=at+face*(.2+smoothstep(0.,1.,grow)*1.66)
-	rig.flash=maxf(1.-smoothstep(6.04,6.93,time),clampf(absf(_size_v)*.4,0.,.5))
+	rig.flash=maxf(move_toward(rig.flash,0.,dt*2.2),maxf(1.-smoothstep(6.04,6.93,time),clampf(absf(_size_v)*.4,0.,.5)))
+	if time>REVEAL and time<ROAR+3.4:
+		# what is left of it crawls over him and boils off
+		var hot:=1.-smoothstep(7.6,ROAR+3.4,time)
+		gamma.dose=maxf(gamma.dose,.35*hot)
+		gamma.fume(rig.face()-Vector3.UP*_size*1.1,1.5*_size,.35+.65*rig.flash,dt)
 	if time>REVEAL:rig.rage=maxf(.45,grow*.8)
 	if time>6.05 and time<6.7 or time>7.7 and time<8.3:rig.maw=move_toward(rig.maw,.85,dt*7.)
 	elif time>ROAR+.72 and time<ROAR+3.05:_bellow(dt)
@@ -372,6 +390,8 @@ func _arrival(dt:float):
 		_wanda_start=g.body.position
 		_wanda_flying=g.flying
 		_begin_combat()
+
+func heart()->Vector3:return banner.position+Vector3.UP*1.05-unit.basis.z*.45
 
 func _begin_combat():
 	g.wanted.stand_down()
@@ -424,7 +444,8 @@ func retry():
 func _quake(at:Vector3,rings:Array,boom:float):
 	for r in rings:_blasts.append([r[0],at,r[1],r[2]])
 	g.shock.boom(at,boom,.9)
-	for i in 3:g.fx.wave(at,rings[-1][1]*(1.1+.6*i),GAMMA,.5+.22*i)
+	if scene!="arrive":
+		for i in 3:g.fx.wave(at,rings[-1][1]*(1.1+.6*i),GAMMA,.5+.22*i)
 	g.fx.dust(at,rings[-1][1]*.6,14)
 	g.fx.kick=maxf(g.fx.kick,.18+.1*boom)
 
@@ -463,8 +484,16 @@ func _bellow(dt:float):
 	plan.ring=plan.get("ring",0.)-dt
 	if plan.ring<=0.:
 		plan.ring=.2
-		g.fx.wave(mouth,16.,GAMMA,.65)
-		g.fx.wave(unit.position+Vector3.UP*.1,22.,GAMMA,.8)
+		if scene=="arrive":
+			gamma.wall(unit.position,30.,.8,4.6)
+			_loud=1. if !plan.has("front") else maxf(_loud,.8)
+			rig.flash=.42
+			for i in 2:g.fx.puff(mouth,(-unit.basis.z+Vector3(rng.randfn(0.,.3),rng.randf_range(-.35,0.),0.))*rng.randf_range(5.,9.),.3,.6,Color(.12,.5,.05),.2)
+			gamma.beat()
+			for i in 9:g.fx.mote(mouth-unit.basis.z*rng.randf_range(.1,1.6)+Vector3(rng.randfn(0.,.25),rng.randfn(-.1,.2),0.),(-unit.basis.z+Vector3(rng.randfn(0.,.35),rng.randfn(-.1,.25),rng.randfn(0.,.35)))*rng.randf_range(6.,15.),rng.randf_range(.03,.09),.5,gamma.PALE if i%2 else GAMMA,6.)
+		else:
+			g.fx.wave(mouth,16.,GAMMA,.65)
+			g.fx.wave(unit.position+Vector3.UP*.1,22.,GAMMA,.8)
 		g.fx.kick=maxf(g.fx.kick,.16)
 		g.sound.cue("rumble",mouth,.8,.6)
 		if scene=="arrive":
@@ -478,9 +507,38 @@ func _bellow(dt:float):
 				g.sound.cue("glass",hit.position,1.,.85)
 			if n%3==1:
 				_throw_out(unit.position,26.,17.)
-				g.shock.boom(mouth,.7,.7)
+			g.shock.boom(mouth,1.35,.62)
 	if rng.randf()<dt*30.:g.fx.mote(unit.position+Vector3(rng.randf_range(-6.,6.),.1,rng.randf_range(-6.,6.)),Vector3.UP*rng.randf_range(3.,9.),.12,.9,GAMMA,9.)
 	g.fx.light(mouth-unit.basis.z*1.4+unit.basis.x*1.1,3.85,11.,GAMMA)
+
+## What the roar does to the picture: sharp fronts, a longer shutter, and everything around his face smeared outward.
+func _deafen(much:float):
+	g.shock.crest=1. if much>0. else 0.
+	g.shock.spare=_outline
+	g.shock.smear=much if g.motion_blur else 0.
+	g.shutter.extra=1.+1.1*much
+
+## Bone to bone, and how thick he is there: the waves leave him alone and bend only what is around him.
+func _outline()->Array:
+	var at:=func(i:int)->Vector3:return rig.skeleton.to_global(rig.skeleton.get_bone_global_pose(i).origin)
+	var wide:float=at.call(19).distance_to(at.call(43))
+	return [[1,14,.46],[19,43,.27],[15,17,.3],[19,20,.23],[20,21,.27],[43,44,.23],[44,45,.27],[2,3,.27],[3,4,.22],[7,8,.27],[8,9,.22]].map(func(p):
+		var a:Vector3=at.call(p[0])
+		var b:Vector3=at.call(p[1])
+		return [a,b.lerp(a,-.75 if p[1] in [21,45] else -.2 if p[1]==17 else 0.),p[2]*wide]) # past the wrist to the knuckles
+
+## A rough shake: straight jerks between random angles, fifty a second, the same at any frame rate.
+func _jolt(cam:Camera3D):
+	var t:=time*50.
+	var turn:=Vector3.ZERO
+	for i in 3:
+		var from:=hash(Vector2i(int(t),i))%2001/1000.-1.
+		var to:=hash(Vector2i(int(t)+1,i))%2001/1000.-1.
+		turn[i]=lerpf(from,to,fposmod(t,1.))
+	turn*=_loud*g.shake
+	cam.rotate_object_local(Vector3.RIGHT,turn.x*.075)
+	cam.rotate_object_local(Vector3.UP,turn.y*.075)
+	cam.rotate_object_local(Vector3.BACK,turn.z*.06)
 
 func _voice(pitch:=1.):
 	g.sound.hulk_line("roar",3.58 if scene=="arrive" else 1.46,pitch,13. if scene=="arrive" else 0.)
@@ -488,12 +546,17 @@ func _voice(pitch:=1.):
 ## The clap that clears the street.
 func _clear_street():
 	var at:=unit.position+Vector3.UP*1.6
-	g.fx.blast(at,16.,GAMMA,1.7)
-	for i in 4:g.fx.wave(at-Vector3.UP*1.4,18.+i*16.,GAMMA,.6+.25*i)
+	var hands_:=_hands()
+	gamma.burst(hands_,11.,1.25)
+	for i in 2:gamma.wall(unit.position,52.+i*26.,1.3+.5*i,9.-3.*i)
+	gamma.crack(unit.position,30.)
+	gamma.dose=1.
+	g.fx.shake(.3)
+	for i in 260: # it snows down on the street afterwards
+		var p:=unit.position+Vector3(rng.randfn(0.,11.),rng.randf_range(2.,13.),rng.randfn(0.,11.))
+		g.fx.mote(p,Vector3(rng.randfn(0.,.5),rng.randf_range(-1.4,-.4),rng.randfn(0.,.5)),rng.randf_range(.03,.08),rng.randf_range(1.5,4.),gamma.PALE if i%3 else GAMMA,.15)
 	# the fronts on both sides of the street come down with it
 	_quake(at+Vector3.UP*2.,[[0.,13.,62.],[.13,22.,50.],[.3,31.,40.]],2.4)
-	g.fx.spire(unit.position,3.4,24.,GAMMA,1.3)
-	g.fx.burst(at,17.,GAMMA,0,1.)
 	_throw_out(unit.position,44.,46.)
 	_break_fittings(unit.position,31.*1.9)
 	g.fx.kick=.5
@@ -557,7 +620,11 @@ func tick(dt:float):
 	# what comes down in his scene falls away from him and leaves the camera its view
 	g.city.stage=unit.position if scene=="arrive" else Vector3.INF
 	g.fx.stage=unit.global_transform if scene=="arrive" else null
+	g.shock.tint=gamma.TINT if scene=="arrive" else g.shock.CHAOS
+	_loud=move_toward(_loud,0.,dt*1.7) if scene=="arrive" else 0.
+	_deafen(_loud)
 	_spread(dt)
+	gamma.tick(dt)
 	if scene=="arrive":_arrival(dt)
 	elif scene=="end":_ending(dt)
 	else:
@@ -751,7 +818,7 @@ func _think(dt:float):
 		"down":
 			if plan.slide!=Vector3.ZERO:_slide(dt)
 			unit.position.y=lerpf(unit.position.y,_floor(unit.position),1.-exp(-dt*14.))
-			if clock>.95 and rig.hold=="flat":rig.play("rise")
+			if clock>.95 and rig.hold=="flat" and !rig.busy():rig.play("rise")
 			if clock>.95:lean=1.45*(1.-Rig.bezier(clampf((clock-.95)/.9,0.,1.),Rig.EASE.io))
 			if clock>2.95:
 				lean=0.
@@ -1677,15 +1744,17 @@ func _beat(clip:String,number:int):
 				# both fists into the street
 				var fists:Vector3=(rig.palm(true)+rig.palm(false))*.5
 				_quake(fists,[[0.,5.4,44.],[.09,10.5,36.],[.2,15.,30.]],1.5)
-				g.fx.blast(fists,5.,GAMMA,.9)
-				g.fx.spire(fists,2.4,13.,GAMMA,.9)
+				gamma.burst(fists,6.5,.85)
+				gamma.wall(fists,24.,.9,4.)
+				gamma.crack(fists,13.)
+				g.fx.shake(.16)
 				_shards(fists,14)
 				_throw_out(fists,22.,34.)
 				g.sound.cue("thunderclap",at,1.,.72)
 				g.sound.cue("collapse",at,.9,.8)
 			else:
-				g.fx.wave(at,9.+4.*number,GAMMA,.55)
-				g.fx.burst(core()*Vector3(1.,0.,1.)+Vector3.UP*(unit.position.y+1.5),5.+number,GAMMA,0,.7)
+				gamma.wall(at-Vector3.UP*.4,9.+4.*number,.6,2.5)
+				gamma.beat()
 				g.shock.boom(at,.6+.2*number,.7)
 				g.sound.cue("pulse",at,1.,.5)
 				g.fx.kick=maxf(g.fx.kick,.16)
@@ -1966,6 +2035,7 @@ func film(cam:Camera3D):
 	cam.rotate_object_local(Vector3.BACK,roll)
 	cam.fov=view+g.punch
 	if scene=="end":g.fx.sway(cam,g.shake)
+	if _loud>.01:_jolt(cam)
 	if scene=="arrive":
 		var head:Vector3=banner.head() if time<5.96 else rig.face()
 		g.city.kit.frame_subject(head,look)

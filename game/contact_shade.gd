@@ -1,6 +1,6 @@
 extends CompositorEffect
 ## Soft shade where things meet: under furniture and cars, along skirtings, in corners and gaps. Worked out from the depth
-## picture at half size, smoothed, and laid over the finished frame, because rooms are lit by their own shaders and the
+## picture at half size, smoothed, and applied to opaque surfaces, because rooms are lit by their own shaders and the
 ## engine's version only dims skylight. Bright things keep their light, and nothing further than REACH away casts any,
 ## so there are no dark lines around people in front of a street.
 const REACH:=1.7       # metres
@@ -79,7 +79,9 @@ func setup(g):
 	enabled=false
 	rd=RenderingServer.get_rendering_device()
 	if rd==null:return
-	effect_callback_type=EFFECT_CALLBACK_TYPE_POST_TRANSPARENT
+	# Transparent billboards do not write depth. Shade the rubble before
+	# blending dust, or its silhouette gets painted on top of the cloud.
+	effect_callback_type=EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT
 	access_resolved_color=true
 	access_resolved_depth=true
 	var c:Compositor=g.camera.compositor

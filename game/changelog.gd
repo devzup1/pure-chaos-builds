@@ -1,6 +1,15 @@
 extends RefCounted
 ## Release highlights, newest first. The full notes ship with the Windows build.
 const NOTES={
+	"2.13.5": [
+		"Choose Windowed, Borderless or Fullscreen and set your resolution in the launcher or in the game. Auto follows your desktop or window size.",
+		"Busy fights run more smoothly. The game prepares spell effects during loading and spreads traffic and building updates across frames.",
+		"Dust now covers the rubble as a building lands. Shadows no longer show through the cloud.",
+		"Objects thrown into shallow water drift away from shore before sinking. Bubbles follow them down and sand kicks up when they reach the seabed.",
+		"Doctor Doom attacks 15% less often. His city blast and Wanda's primary and charged attacks have new effects.",
+		"Hulk's transformation and first roar have new gamma effects and shock waves. His recovery animation now plays through after a knockback.",
+		"Wanda's charged magic stays aligned with her hands during fast flight."
+	],
 	"2.13.4": [
 		"Choose Hulk or Doctor Doom before entering Combat. Earn six Scarlet Runes to summon your chosen boss.",
 		"Doom steals your powers through a giant pylon. Throw cars into its shield or fire from a distance to break it and reclaim Awakening.",

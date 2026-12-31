@@ -14,7 +14,7 @@ const GROUND := 4.5
 const ROAD_Y := -0.15
 const SEA := -2.4
 const BED := -24.0
-const HIDDEN_BY_WATER := SEA-7. # water.gdshader stops showing submerged objects at this depth
+const HIDDEN_BY_WATER := SEA-9. # water.gdshader stops showing submerged objects at this depth
 const SEAWAY := Rect2(-600,-600,1920,1200) # how far out Wanda can go
 const HOME := Rect2(-312,-312,624,624)
 const ISLE := Rect2(708,-192,324,384)    # the second city, on the same 60 m street grid
@@ -143,7 +143,8 @@ class Chip:
 
 signal dust(pos:Vector3,radius:float,amount:int)
 signal splash(pos:Vector3,size:float)
-signal smoke(pos:Vector3,vel:Vector3,size:float,life:float,tint:Color,alpha:float) # the cloud a falling building stands in
+signal submerged_motion(pose:Transform3D,bounds:AABB,landed:bool)
+signal smoke(pos:Vector3,vel:Vector3,size:float,life:float,tint:Color,alpha:float,core:bool)
 var stage:=Vector3.INF # a scene plays here: buildings come down away from it
 signal havoc(points:float,pos:Vector3) # something was just wrecked
 signal opened(level)
@@ -157,6 +158,7 @@ var spots : Array = []        # places outdoors where people sit or stand
 var chip_limit := 550
 var _batches := {}
 var burnt := false # the first city is gone: nobody walks or drives there any more
+var burning := [] # items and small structures that still have to go
 ## The road and pavement shaders share this grid. Red is one socket per pole,
 ## green is one per quadrant of a lot (one, two or four buildings per block).
 var _power:=Image.create(288,144,false,Image.FORMAT_RG8)
@@ -306,18 +308,114 @@ static func on_deck(x:float,z:float) -> bool:
 func open_water(p:Vector3) -> bool:
 	return (absf(p.x)>312. or absf(p.z)>312.) and inland(p.x,p.z)<0. and not (on_deck(p.x,p.z) and p.y>deck_y(p.x)-1.5) and Beach.sand(p.x,p.z)<SEA
 
-## Deep enough to go under in. In the shallows things come to rest on the sand.
+## Depth used by ground contacts and swimmers. Released props can drift off the sand.
 func deep_water(p:Vector3) -> bool:
 	return open_water(p) and Beach.sand(p.x,p.z)<SEA-1.2
 
 ## Use the swept path to place the spray at the waterline, even for a fast throw.
-func enter_water(from:Vector3,to:Vector3,size:float) -> bool:
+func enter_water(from:Vector3,to:Vector3,size:float,floatable:=false) -> bool:
 	if to.y>SEA or not open_water(to):return false
 	if from.y>=SEA:
 		var at:=to
 		if from.y>to.y:at=from.lerp(to,(from.y-SEA)/(from.y-to.y))
 		splash.emit(at,size)
-	return deep_water(to)
+	return floatable or deep_water(to)
+
+## Float out of the shallows, sink, then rest on the actual beach mesh.
+class ShoreDrift:
+	var outward:Vector3
+	var sink_depth:float
+	var age:=0.
+	var diving:=0.
+	var bubbles_due:=0.
+	var floating:=true
+	var settled:=false
+
+	func step(foot:Vector3,height:float,v:Vector3,dt:float)->Vector3:
+		age+=dt
+		var depth:=SEA-Beach.sand(foot.x,foot.z)
+		if not floating or (age>=1.5 and depth>=sink_depth):
+			floating=false
+			diving+=dt
+			v.y=move_toward(clampf(v.y,-6.,0.),-6. if depth>8. else -3.,dt*3.6)
+			var drag:=exp(-dt*2.2)
+			v.x*=drag
+			v.z*=drag
+			return v
+		# A damped bob keeps the lower face in the water and off the seabed.
+		var draft:=clampf(height*.38,.08,.95)
+		var bob:=minf(.065,draft*.4)*sin(age*3.2+foot.x*.1+foot.z*.08)
+		var waterline:=SEA-minf(draft+bob,maxf(.01,depth*.76))
+		var current:=outward*(1.55+.18*sin(age*2.1))
+		var side:=Vector3(v.x,0.,v.z)
+		side-=outward*minf(0.,side.dot(outward))
+		side=side.limit_length(3.).lerp(current,1.-exp(-dt*2.8))
+		side.y=clampf((waterline-foot.y)*6.,-2.,2.)
+		return side
+
+	# Test the proposed pose before displaying it. Use the lower corners of
+	# the oriented box, not just its centre. The uphill end makes contact first.
+	func constrain(city,xf:Transform3D,box:AABB,velocity:Vector3,dt:float)->Vector3:
+		if dt<=0.:return Vector3.ZERO
+		xf.origin+=velocity*dt
+		var world:=xf*box
+		if not floating and velocity.y<-.25 and diving>=bubbles_due:
+			city.submerged_motion.emit(xf,box,false)
+			bubbles_due=diving+.065
+		var middle:=world.get_center()
+		middle.y=world.position.y
+		var room:=middle.y-Beach.sand(middle.x,middle.z)
+		if room>1.5+.45*world.size.length():return velocity
+		var gap:=INF
+		var center:=world.get_center()
+		for i in 8:
+			var corner:=xf*box.get_endpoint(i)
+			if corner.y>center.y:continue
+			gap=minf(gap,city.bed_gap(corner))
+		# Sample the actual lowest face, since the centre of a world AABB's
+		# bottom can sit well below the wheels on a slope.
+		var face:=Vector3.ZERO
+		for axis in 3:
+			var half:=xf.basis[axis]*box.size[axis]*.5
+			if absf(half.y)>absf(face.y):face=half
+		gap=minf(gap,city.bed_gap(center-face*signf(face.y)))
+		if gap<.015:
+			velocity.y+=(.015-gap)/dt
+			if not floating and world.end.y+.015-gap<SEA-.08:
+				settled=true
+				xf.origin.y+=.015-gap
+				city.submerged_motion.emit(xf,box,true)
+			elif not floating:
+				# A long hull or a raised patch of sand still protrudes.
+				# Keep drifting until the entire object can fit below the waves.
+				floating=true
+				diving=0.
+				bubbles_due=0.
+				sink_depth=maxf(sink_depth,SEA-Beach.sand(middle.x,middle.z)+.6)
+		return velocity
+
+func bed_gap(p:Vector3)->float:
+	var hit:=_ray(Vector3(p.x,SEA+.08,p.z),Vector3(p.x,BED-1.,p.z))
+	var floor_y:float=hit.position.y if hit else Beach.sand(p.x,p.z)
+	return p.y-floor_y
+
+func out_of_sight_underwater(box:AABB)->bool:
+	if box.end.y>=SEA:return false
+	var camera:=get_viewport().get_camera_3d()
+	if not camera:return box.end.y<HIDDEN_BY_WATER
+	var eye:=camera.global_position
+	return (eye.y>SEA and box.end.y<HIDDEN_BY_WATER) or box.get_center().distance_squared_to(eye)>150.*150.
+
+static func shore_drift(foot:Vector3,height:float)->ShoreDrift:
+	var needed:=clampf(height+.25,1.2,18.)
+	var p:=Vector2(foot.x,foot.z)
+	var land:=HOME if p.x<510. else ISLE
+	var normal:=(p-p.clamp(land.position,land.end)).normalized()
+	var drift:=ShoreDrift.new()
+	drift.outward=Vector3(normal.x,0.,normal.y)
+	drift.floating=SEA-Beach.sand(foot.x,foot.z)<needed
+	drift.sink_depth=needed+.55
+	return drift
 
 ## Drag takes the sideways speed out of the impact. Below the surface, motion
 ## is always downwards, even if the object was spinning or sliding on entry.
@@ -1678,6 +1776,11 @@ func _fall(g:Structure,dt:float) -> bool:
 			p.remove()
 		else:
 			p.shift(by)
+	# Start under the descending roof. The dust shader takes 6% of a
+	# puff's lifetime to reach full opacity, before the roof disappears.
+	var cover_time := maxf(0.01,impact-.34)
+	if t>=cover_time and t-dt<cover_time:
+		_cover_wreck(g)
 	var last := t>=impact and t-dt<impact
 	if last:
 		queue_sound("masonry",c+Vector3.UP,.89,.71)
@@ -1705,6 +1808,22 @@ func _kerb(g:Structure,u:float) -> Array:
 		out = Vector3(-out.z,0.,out.x)
 	return [Vector3(c.x,0.,c.y),out]
 
+## Cover the footprint evenly. Keep this layer low as the outer plumes
+## spread away, with fewer, wider puffs if several roofs land together.
+func _cover_wreck(g:Structure) -> void:
+	var span:=g.rect.size
+	var spacing:float=[12.,10.,9.,8.5][kit.quality]*sqrt(maxf(1.,_falling.size()*.5))
+	var nx:=clampi(ceili(span.x/spacing),2,4)
+	var nz:=clampi(ceili(span.y/spacing),2,4)
+	var cell:=span/Vector2(nx,nz)
+	var width:=minf(34.,maxf(cell.x,cell.y)*2.65)
+	for z in nz:
+		for x in nx:
+			var p:=g.rect.position+cell*Vector2(x+rng.randf_range(.4,.6),z+rng.randf_range(.4,.6))
+			var at:=Vector3(p.x,rng.randf_range(3.5,4.7),p.y)
+			var drift:=Vector3(rng.randf_range(-.95,.95),rng.randf_range(.8,2.6),rng.randf_range(-.95,.95))
+			smoke.emit(at,drift,width*rng.randf_range(.96,1.1),rng.randf_range(3.9,5.1),DUST*rng.randf_range(.77,1.03),1.,true)
+
 ## The dust it stands in while it falls. It hides the line where the walls meet the street and the
 ## rubble growing behind it. step 0: the ground floor gives way, 1: storeys crush, 2: the roof is down.
 func _billow(g:Structure,step:int,u:float) -> void:
@@ -1721,18 +1840,18 @@ func _billow(g:Structure,step:int,u:float) -> void:
 		var side := out.cross(Vector3.UP)*rng.randf_range(-3.,3.)
 		var shade := rng.randf_range(.72,.98)
 		match step:
-			0:smoke.emit(foot+out*1.2+Vector3.UP*size*.2,out*rng.randf_range(6.,12.)+side+Vector3.UP,size*rng.randf_range(.8,1.1),rng.randf_range(2.6,3.8),DUST*shade,.9)
+			0:smoke.emit(foot+out*1.2+Vector3.UP*size*.2,out*rng.randf_range(6.,12.)+side+Vector3.UP,size*rng.randf_range(.8,1.1),rng.randf_range(2.6,3.8),DUST*shade,.9,false)
 			1:
 				# low skirt and, higher up, what the crushed storeys blow out through the windows
 				var high := rng.randf()*minf(top*(1.-u*u)*.8,2.+top*.5*u) # the cloud climbs as the roof comes down
 				shade *= 1.+.14*minf(1.,high/12.)
-				smoke.emit(foot+out*1.4+Vector3.UP*(size*.25+high),out*rng.randf_range(5.,11.)+side+Vector3.UP*rng.randf_range(0.,3.),size*rng.randf_range(.9,1.3),rng.randf_range(3.4,5.),DUST*shade,.92)
-			2:smoke.emit(foot-out*rng.randf_range(0.,2.)+Vector3.UP*size*.3,out*rng.randf_range(9.,20.)+side+Vector3.UP*rng.randf_range(0.,3.),size*rng.randf_range(1.1,1.5),rng.randf_range(3.4,5.2),DUST*shade,.9)
+				smoke.emit(foot+out*1.4+Vector3.UP*(size*.25+high),out*rng.randf_range(5.,11.)+side+Vector3.UP*rng.randf_range(0.,3.),size*rng.randf_range(.9,1.3),rng.randf_range(3.4,5.),DUST*shade,.92,false)
+			2:smoke.emit(foot-out*rng.randf_range(0.,2.)+Vector3.UP*size*.3,out*rng.randf_range(9.,20.)+side+Vector3.UP*rng.randf_range(0.,3.),size*rng.randf_range(1.1,1.5),rng.randf_range(3.4,5.2),DUST*shade,.9,false)
 	if step==2: # and up through the middle, where the walls stood
 		var inner := g.rect.grow(-1.)
-		for k in ceili(clampf(inner.get_area()/42.,6.,22.)*share):
+		for k in ceili(clampf(inner.get_area()/145.,2.,6.)*share):
 			var at := inner.position+inner.size*Vector2(rng.randf(),rng.randf())
-			smoke.emit(Vector3(at.x,size*.3,at.y),Vector3(rng.randf_range(-3.,3.),rng.randf_range(4.,15.),rng.randf_range(-3.,3.)),size*rng.randf_range(1.2,1.6),rng.randf_range(3.6,5.6),DUST*rng.randf_range(.92,1.12),.85)
+			smoke.emit(Vector3(at.x,size*.3,at.y),Vector3(rng.randf_range(-3.,3.),rng.randf_range(4.,15.),rng.randf_range(-3.,3.)),size*rng.randf_range(1.2,1.6),rng.randf_range(3.6,5.6),DUST*rng.randf_range(.92,1.12),.85,false)
 
 func damage(pos:Vector3,radius:float,force:float,spread_rooms:=false) -> void:
 	if radius<=0.0 or force<=0.0:
@@ -2039,7 +2158,7 @@ static func _advance_shard(chunk:Chip,dt:float,city:Node3D=null) -> void:
 	else:
 		chunk.rot=chunk.rot*chunk.spin
 
-func tick(dt:float,player:Vector3) -> void:
+func tick(dt:float,player:Vector3,defer_rooms:=false) -> void:
 	_hero = player
 	_sound_clock += dt
 	prints.tick(dt)
@@ -2055,7 +2174,7 @@ func tick(dt:float,player:Vector3) -> void:
 		var before:=Time.get_ticks_usec()
 		_watch(player)
 		watched=Time.get_ticks_usec()-before>1200
-	if not direct and not watched and frame!=_indirect_frame and not _queue.is_empty():
+	if not defer_rooms and not direct and not watched and frame!=_indirect_frame and not _queue.is_empty():
 		_indirect_frame=frame
 		var job:Array=_queue.pop_front()
 		_opening_below=true
@@ -2192,18 +2311,27 @@ func carry_structure(g:Structure,by:Transform3D):
 		if !piece.gone:piece.shift(by)
 
 ## What stands between the houses goes too: trees, lamps, benches, signals. The ground is left black.
+## This only lists them. Taking all away in one frame held up the picture, so burn_on does it bit by bit.
 func burn_down():
 	burnt = true
 	RenderingServer.global_shader_parameter_set("ashes",1.)
-	var bare := []
 	for cell in kit._grid.values():
 		for it in cell:
 			# what houses still standing own goes with them; what fell out of others would stay behind
-			if (not it.owner or it.owner.get("lost")!=false) and HOME.has_point(Vector2(it.xf.origin.x,it.xf.origin.z)):bare.append(it)
-	kit.drop(bare)
+			if (not it.owner or it.owner.get("lost")!=false) and HOME.has_point(Vector2(it.xf.origin.x,it.xf.origin.z)):burning.append(it)
+	var houses := {}
+	for g in buildings:houses[g] = true
 	for g in _all:
 		var c:Vector3 = g.bounds.get_center()
-		if not g.lost and not g in buildings and HOME.has_point(Vector2(c.x,c.z)):level_structure(g)
+		if not g.lost and not houses.has(g) and HOME.has_point(Vector2(c.x,c.z)):burning.append(g)
+
+func burn_on(count:int):
+	var bare := []
+	for i in mini(count,burning.size()):
+		var next = burning.pop_back()
+		if next is Structure:level_structure(next)
+		else:bare.append(next)
+	if bare:kit.drop(bare)
 
 func level_structure(g:Structure):
 	if g.sink>=0.:

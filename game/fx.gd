@@ -2,6 +2,8 @@ extends Node3D
 const CRIMSON=Color(1.0,.014,.065)
 const GOLD=Color(1.,.26,.058)
 const LILAC=Color(.6,.12,1.)
+const SCARLET=Color(1.,.03,.045)
+const EMBER=Color(1.,.2,.05)
 var ball=SphereMesh.new()
 var dot=SphereMesh.new()
 var fine:=SphereMesh.new()
@@ -185,7 +187,7 @@ func orb(key:String,pos:Vector3,radius:float,mode:int=0,tint:Color=CRIMSON,stren
 		node.layers=FX_LAYER
 		node.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var mat=ShaderMaterial.new()
-		mat.shader=preload("res://doom_orb.gdshader") if mode>=7 else preload("res://shaders/ripple.gdshader") if mode==6 else (preload("res://tempest.gdshader") if mode>=4 else preload("res://energy.gdshader"))
+		mat.shader=preload("res://shaders/doom_star.gdshader") if mode==9 else preload("res://doom_orb.gdshader") if mode>=7 else preload("res://shaders/ripple.gdshader") if mode==6 else (preload("res://tempest.gdshader") if mode>=4 else preload("res://energy.gdshader"))
 		mat.set_shader_parameter("seed",randf()*40.)
 		if mode!=6:mat.set_shader_parameter("noise_lut",_noise)
 		node.material_override=mat
@@ -205,6 +207,63 @@ func orb(key:String,pos:Vector3,radius:float,mode:int=0,tint:Color=CRIMSON,stren
 	o.material_override.set_shader_parameter("mode",mode)
 	o.material_override.set_shader_parameter("power",strength)
 	o.material_override.set_shader_parameter("aura",tint)
+	return o
+
+## The burning head of a shot. heat 1 burns through its dark crust.
+func core(key:String,at:Vector3,radius:float,heat:=0.,strength:=1.):
+	if blind or strength<.02 or !_in_view(at,radius*2.):return
+	var o:=_piece(key,beams,preload("res://shaders/ember_core.gdshader"),SCARLET,strength)
+	o.transform=Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*radius*4.),at)
+	o.material_override.set_shader_parameter("heat",heat)
+
+## The flame a shot drags behind it.
+func comet(key:String,head:Vector3,along:Vector3,length:float,width:float,strength:=1.,room:=INF):
+	if blind or strength<.02 or length<.05:return
+	var side:=along.cross(_eye_at-head).normalized()
+	if side.is_zero_approx():return
+	var astern:=smoothstep(.75,.97,absf(along.dot((_eye_at-head).normalized())))
+	length=minf(length*(1.+.7*astern),maxf(length,head.distance_to(_eye_at)*.7))
+	length=minf(length,room) # never back past the hand that threw it
+	var o:=_piece(key,beams,preload("res://shaders/ember_tail.gdshader"),SCARLET,strength)
+	o.material_override.set_shader_parameter("astern",astern)
+	o.transform=Transform3D(-along*length,side*width,side.cross(along),head-along*(length*.5-width*.12))
+	o.material_override.set_shader_parameter("span",length/width)
+
+## What a charged shot does where it lands. It throws, lights and shakes what blast() does.
+func erupt(pos:Vector3,radius:float,heavy:float):
+	var d:float=pos.distance_to(eye.global_position)
+	light(pos,4.6*heavy,clampf(radius*1.7,4.,32.),EMBER)
+	kick=maxf(kick,heavy*.19/(1.+d*.045))
+	pulse=maxf(pulse,.38*heavy)
+	if radius>=8.:shake(minf(.3,.05+radius*.011)*heavy/(1.+pow(d/38.,2.)))
+	for i in mini(150,int(30+6.*radius)):
+		var v:=Vector3(randf_range(-1.,1.),randf_range(-.1,1.1),randf_range(-1.,1.)).normalized()*randf_range(.7,2.6)*maxf(radius,4.)
+		mote(pos,v,randf_range(.12,.42),randf_range(.5,1.5),SCARLET.lerp(EMBER,randf()),13.)
+	for i in [4,8,12,16][quality]: # what is left hanging is dark
+		var way:=Vector3.RIGHT.rotated(Vector3.UP,i*2.39996)
+		puff(pos+way*radius*randf_range(.25,.6)+Vector3.UP*randf_range(0.,.3)*radius,way*radius*randf_range(.3,.7)+Vector3.UP*radius*.22,radius*randf_range(.22,.36),randf_range(1.1,2.1),Color(.085,.05,.06),.5)
+	for kind in [4,6]:
+		if items.size()>=48:items.pop_front()
+		var life:=.95 if kind==4 else .8
+		items.append([pos,radius*(1.02 if kind==4 else 1.6),SCARLET,life,life,kind,randf()*40.])
+
+## Where a bolt lands.
+func snap(pos:Vector3,radius:float,heavy:float):
+	light(pos,4.2*heavy,clampf(radius*1.5,4.,30.),EMBER)
+	kick=maxf(kick,heavy*.19/(1.+pos.distance_to(eye.global_position)*.045))
+	pulse=maxf(pulse,.38*heavy)
+	for i in 18:
+		mote(pos,Vector3(randf_range(-1.,1.),randf_range(-.3,1.),randf_range(-1.,1.)).normalized()*randf_range(3.,11.),randf_range(.1,.26),randf_range(.25,.7),SCARLET.lerp(EMBER,randf()),12.)
+	for i in 3:puff(pos,Vector3(randf_range(-1.,1.),randf_range(.2,1.),randf_range(-1.,1.))*1.6,randf_range(.5,.9),randf_range(.4,.8),Color(.1,.055,.065),.45)
+	if items.size()>=48:items.pop_front()
+	items.append([pos,radius*1.15,SCARLET,.24,.24,5,randf()*40.])
+	if items.size()>=48:items.pop_front()
+	items.append([pos,radius*.64,SCARLET,.42,.42,4,randf()*40.])
+
+func _aged(key:String,mesh:Mesh,shader:Shader,a:Array,k:float)->MeshInstance3D:
+	var o:=_piece(key,mesh,shader,a[2],1.)
+	o.material_override.set_shader_parameter("age",1.-k)
+	o.material_override.set_shader_parameter("seed",a[6])
 	return o
 
 ## A smooth tube of energy between two points. flare 1 widens it from its source to where it strikes.
@@ -281,14 +340,15 @@ func aura(key:String,at:Vector3,size:Vector2,tint:Color,strength:=1.,stand:=Vect
 
 var _bank:BoxMesh
 ## The cloud of a great blast, age seconds after it went off. scale 1 covers the city.
-func cataclysm(key:String,at:Vector3,age:float,scale_by:float,tint:Color,fade:=1.,reach:=470.,green:=0.,bank:=1.,roll:=-1.):
+func cataclysm(key:String,at:Vector3,age:float,scale_by:float,tint:Color,fade:=1.,reach:=470.,green:=0.,bank:=1.,roll:=-1.,clock:=-1.):
 	if blind or fade<.01:return
 	if !_bank:
 		_bank=BoxMesh.new()
 		_bank.size=Vector3(1520.,1640.,1520.)
-	var o:=_piece(key,_bank,preload("res://shaders/cataclysm.gdshader"),tint,1.)
+	var o:=_piece(key,_bank,preload("res://shaders/doom_cataclysm.gdshader") if clock>=0. else preload("res://shaders/cataclysm.gdshader"),tint,1.)
 	o.ignore_occlusion_culling=true # it is drawn over what stands before it, and must never drop out of a picture
 	o.transform=Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*scale_by),at)
+	if clock>=0.:o.material_override.set_shader_parameter("clock",clock)
 	for p in [["age",age],["fade",fade],["reach",reach],["green",green],["bank",bank],["roll",roll if roll>=0. else age*(95. if age<2. else 40.)],["steps",[30,40,52,64][quality]]]:o.material_override.set_shader_parameter(p[0],p[1])
 
 var _flow:MultiMesh
@@ -423,10 +483,13 @@ func _staged(pos:Vector3,vel:Vector3,size:float)->Array:
 	return [pos,vel-way*maxf(0.,vel.dot(way))]
 
 ## The cloud of a falling building.
-func smoke(pos:Vector3,vel:Vector3,size:float,life:float,tint:Color,alpha:float):
-	_owed+=[.45,.65,.85,1.][quality]
-	if _owed<1.:return
-	_owed-=1.
+func smoke(pos:Vector3,vel:Vector3,size:float,life:float,tint:Color,alpha:float,core:=false):
+	# The ground layer already scales with quality. Thinning it twice
+	# would leave regularly spaced holes on lower settings.
+	if !core:
+		_owed+=[.45,.65,.85,1.][quality]
+		if _owed<1.:return
+		_owed-=1.
 	var at:=_staged(pos,vel,size)
 	if at:_spawn(clouds,Transform3D(at[1],Vector3(time,life,size),Vector3(0.,alpha,randf()),at[0]),tint,life)
 
@@ -515,6 +578,9 @@ func start(dt:float):
 	var burst_count:=0
 	var shells:=0
 	var cores:=0
+	var burning:=0
+	var fronts:=0
+	var snaps:=0
 	for i in range(items.size()-1,-1,-1):
 		var a:Array=items[i]
 		a[3]-=dt
@@ -538,6 +604,21 @@ func start(dt:float):
 			burst_count+=1
 		elif a[5]==3:
 			_wind(a,k)
+		elif a[5]==4:
+			if burning>=[2,3,4,6][quality]:continue
+			var o:=_aged("erupt%d"%burning,fine,preload("res://shaders/ember_burst.gdshader"),a,k)
+			o.transform=Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*a[1]*2.),a[0])
+			o.material_override.set_shader_parameter("steps",[10,14,18,24][quality])
+			burning+=1
+		elif a[5]==6:
+			var n:=_lie(a[0])
+			var x:=n.cross(Vector3.BACK).normalized()
+			_aged("front%d"%(fronts%3),beams,preload("res://shaders/ember_front.gdshader"),a,k).transform=Transform3D(x*a[1]*2.,n.cross(x)*a[1]*2.,n,a[0]+n*.1)
+			seal(a[0]+n*.14,a[1]*.42*minf(1.,(1.-k)*7.),n,.05,SCARLET,minf(1.,k*1.5),true)
+			fronts+=1
+		elif a[5]==5:
+			_aged("snap%d"%(snaps%6),beams,preload("res://shaders/ember_snap.gdshader"),a,k).transform=Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*a[1]*2.),a[0])
+			snaps+=1
 		else:
 			flash(a[0],a[1]*2.8*k,a[2],k*.76)
 			if cores<4:
@@ -667,6 +748,12 @@ func ring(center:Vector3,r:float,normal:Vector3,w:float,c:Color,alpha:float=1.,s
 	circles.set_instance_color(rings,Color(c,alpha))
 	circles.set_instance_custom_data(rings,Color(w/maxf(r,.01),1. if sigil else 0.,0.,0.))
 	rings+=1
+
+## Her seal, for the charged shot.
+func seal(center:Vector3,r:float,normal:Vector3,w:float,c:Color,alpha:=1.,flat:=false):
+	var had:int=rings
+	ring(center,r,normal,w,c,alpha,true)
+	if rings>had:circles.set_instance_custom_data(had,Color(w/maxf(r,.01),2.,1. if flat else 0.,0.))
 
 var _stood:=Vector3.INF # where she was, and how she has been moving
 var _wake:=Vector3.ZERO
