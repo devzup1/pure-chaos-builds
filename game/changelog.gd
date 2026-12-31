@@ -37,7 +37,7 @@ const NOTES={
 		"Watch the skyline reflected in the pylon's steel and brass. Dust follows the tower all the way down, and sea foam moves with the waves.",
 		"Listen for new sounds as Doom drains your powers, the pylon falls and the fight ends.",
 		"## Reading past updates",
-		"Open Changelog in PlayPureChaos to revisit earlier versions. In the game, scroll longer notes with the mouse wheel, Page Up and Page Down, or the controller shoulder buttons."
+		"Open Changelog in the launcher to revisit earlier versions. In the game, scroll longer notes with the mouse wheel, Page Up and Page Down, or the controller shoulder buttons."
 	],
 	"2.13.3": [
 		"## Dodging Doom",
@@ -107,7 +107,7 @@ const NOTES={
 		"Stay out of sight for five seconds to return to Searching. The cones on the minimap show where patrols are looking.",
 		"## Other fixes",
 		"Landing clears the flight effect during Awakening. Charged shots are quieter and motion blur is a little stronger.",
-		"PlayPureChaos shows you what changed after an update."
+		"The launcher shows you what changed after an update."
 	],
 	"2.11.13": [
 		"## Track your download",
@@ -116,7 +116,7 @@ const NOTES={
 	],
 	"2.11.12": [
 		"## Automatic updates",
-		"Open Updates in PlayPureChaos, enter the game's GitHub repository and choose Save & check. The launcher will check for new versions each time you open it.",
+		"In the launcher, open Updates, enter devzup1/pure-chaos-builds and choose Save & check. Each time you open the launcher, it will check for new versions.",
 		"The launcher checks the download and version before replacing files. If the launcher itself changes, it restarts to finish the update.",
 		"You can cancel the download and play offline."
 	],
