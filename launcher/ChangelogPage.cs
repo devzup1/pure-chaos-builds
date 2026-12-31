@@ -84,17 +84,26 @@ namespace PureChaos
             body.SuspendLayout();
             while (body.Controls.Count > 0) body.Controls[0].Dispose();
             int y = 0;
-            foreach (string line in notes.Split(new[] { Environment.NewLine }, StringSplitOptions.RemoveEmptyEntries))
+            foreach (string line in notes.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
             {
-                var note = TextAt(body, line, 26, 0, 890, 24, 18, Ivory);
+                if (line.StartsWith("## ", StringComparison.Ordinal))
+                {
+                    if (y > 0) y += Pixels(8);
+                    var heading = TextAt(body, line.Substring(3), 0, 0, 916, 30, 21, Gold);
+                    heading.Top = y;
+                    y += heading.Height + Pixels(5);
+                    continue;
+                }
+                string text = line.StartsWith("- ", StringComparison.Ordinal) ? line.Substring(2) : line;
+                var note = TextAt(body, text, 26, 0, 890, 24, 18, Ivory);
                 note.TextAlign = ContentAlignment.TopLeft;
                 note.Top = y;
-                note.Height = TextRenderer.MeasureText(line, note.Font, new Size(note.Width, int.MaxValue),
-                    TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.TextBoxControl).Height;
+                note.Height = TextRenderer.MeasureText(text, note.Font, new Size(note.Width, int.MaxValue),
+                    TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.TextBoxControl).Height + Pixels(2);
                 var mark = TextAt(body, "•", 0, 0, 24, 24, 18, Gold);
                 mark.TextAlign = ContentAlignment.TopLeft;
                 mark.Top = y;
-                y += note.Height + Pixels(15);
+                y += note.Height + Pixels(11);
             }
             body.ResumeLayout(true);
         }

@@ -12,22 +12,30 @@ var note_drag:=-1.
 class ReleaseBody extends Control:
 	var entries:Array=[]
 	var face:Font
+	var section_face:Font
 	var scroll:=0.
 	var limit:=0.
-	func load_notes(notes:Array,font_face:Font):
+	func load_notes(notes:Array,font_face:Font,heading_face:Font):
 		face=font_face
+		section_face=heading_face
 		entries.clear()
 		var y:=0.
-		for note in notes:
-			entries.append([y,note])
-			y+=face.get_multiline_string_size(note,HORIZONTAL_ALIGNMENT_LEFT,1000,28).y+29.
-		limit=maxf(0.,y-29.+8.-size.y)
+		for note:String in notes:
+			var heading:=note.begins_with("## ")
+			if y>0.:y+=26. if heading else (10. if entries.back()[2] else 16.)
+			var text:=note.trim_prefix("## ")
+			entries.append([y,text,heading])
+			y+=section_face.get_height(31) if heading else face.get_multiline_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,1000,28).y
+		limit=maxf(0.,y+10.-size.y)
 		scroll=0.
 		queue_redraw()
 	func _draw():
 		for entry in entries:
 			var y:float=entry[0]+30.-scroll
 			if y>size.y+30.:break
+			if entry[2]:
+				draw_string(section_face,Vector2(4,y+1.),entry[1],HORIZONTAL_ALIGNMENT_LEFT,1040,31,A)
+				continue
 			var at:=Vector2(16,y-10.)
 			draw_colored_polygon(PackedVector2Array([at+Vector2.UP*6,at+Vector2.RIGHT*6,at+Vector2.DOWN*6,at+Vector2.LEFT*6]),A)
 			draw_multiline_string(face,Vector2(50,y),entry[1],HORIZONTAL_ALIGNMENT_LEFT,1000,28,-1,W)
@@ -1225,7 +1233,7 @@ func scroll_notes(amount:float):
 func select_release(index:int):
 	selected_release=index
 	note_drag=-1.
-	note_body.load_notes(RELEASE_NOTES[versions[index]],regular)
+	note_body.load_notes(RELEASE_NOTES[versions[index]],regular,bold)
 
 func show_releases(index:int):
 	select_release(index)

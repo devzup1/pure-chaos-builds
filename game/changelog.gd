@@ -1,224 +1,371 @@
 extends RefCounted
-## Release highlights, newest first. The full notes ship with the Windows build.
+## Each ## line is a section heading. Keep this wording in sync with the launcher guide.
 const NOTES={
+	"2.13.6": [
+		"## Easier to catch up",
+		"Missed a few updates? Open Changelog in the launcher or on the title screen to see what changed in each version.",
+		"All 44 earlier updates now have matching notes in both places. Look for short sections on fixes, new abilities and settings you can try.",
+		"This update only changes the changelogs. Your controls, settings and gameplay stay the same."
+	],
 	"2.13.5": [
-		"Choose Windowed, Borderless or Fullscreen and set your resolution in the launcher or in the game. Auto follows your desktop or window size.",
-		"Busy fights run more smoothly. The game prepares spell effects during loading and spreads traffic and building updates across frames.",
-		"Dust now covers the rubble as a building lands. Shadows no longer show through the cloud.",
-		"Objects thrown into shallow water drift away from shore before sinking. Bubbles follow them down and sand kicks up when they reach the seabed.",
-		"Doctor Doom attacks 15% less often. His city blast and Wanda's primary and charged attacks have new effects.",
-		"Hulk's transformation and first roar have new gamma effects and shock waves. His recovery animation now plays through after a knockback.",
-		"Wanda's charged magic stays aligned with her hands during fast flight."
+		"## Smoother fights",
+		"Casting big spells while buildings collapse should cause fewer stutters.",
+		"Still seeing frame drops? Try lowering your resolution under Settings > Display. You can keep playing in Fullscreen.",
+		"Choose Borderless to switch between apps more easily, or Windowed to play in a smaller window. The launcher and game remember the same choices. Auto follows your desktop or window size.",
+		"## Boss fights",
+		"Doctor Doom attacks 15% less often, giving you more time to dodge and fight back.",
+		"Hulk gets back up after a knockback without hanging in midair. Look for the green glow as he transforms and stronger shock waves when he roars.",
+		"The glow of a charged shot stays in Wanda's hands during fast flight. Her shots and Doom's city blast have new effects.",
+		"## Dust and water",
+		"Thick dust hides the rubble and its shadows as a building comes down. The wreckage comes into view as the dust clears.",
+		"Cars and objects tossed near shore drift into deeper water before sinking. Bubbles trail them down, and a puff of sand marks where they land."
 	],
 	"2.13.4": [
-		"Choose Hulk or Doctor Doom before entering Combat. Earn six Scarlet Runes to summon your chosen boss.",
-		"Doom steals your powers through a giant pylon. Throw cars into its shield or fire from a distance to break it and reclaim Awakening.",
-		"Charged shots track Doom during his fight. Launch him through buildings with a charged shot or a vehicle, but repeated hits meet more resistance.",
-		"Knock Doom into the water and he bursts back out firing missiles. His awakened barrage now travels at 70% of fast flight speed.",
-		"At 25% health, Doom targets Starlake. You have 15 seconds to reach the bridge or get clear of the city.",
-		"New cinematic sound effects accompany the power drain, the pylon collapse and the final showdown. The explosion fades into rubble in one continuous shot.",
-		"Doom's pylon reflects the skyline in brushed steel and brass. Dust now follows the falling tower all the way to the ground.",
-		"Thrown buildings explode after six seconds in the air. Primary bolts that miss fade away without exploding.",
-		"Destroyed buildings and streetlights go dark. Cars and pedestrians stay out of the ruins until a new game.",
-		"Traffic stops spawning on the bridge after the blast. Drivers heading toward the ruins turn around and merge into the lane back to Eastmere.",
-		"Sea foam follows the waves along the shoreline. The city blast meets the water in a ring of spray.",
-		"Open Changelog in PlayPureChaos to revisit release notes. In the game, scroll long entries with the mouse wheel, Page Up and Page Down, or the controller shoulder buttons."
+		"## Choose your boss",
+		"Pick Hulk or Doctor Doom when you select Combat. Collect six Scarlet Runes to start the fight.",
+		"Doom steals your powers through a giant tower called a pylon. Fire at it from a distance or throw cars into its shield to destroy it and reclaim Awakening.",
+		"## Fighting Doom",
+		"Charged shots track Doom during his fight. Send him through a building with a charged shot or a car. Mix up your attacks as he grows more resistant to repeated hits.",
+		"Knock him into the bay and he'll burst back out firing missiles. His awakened barrage travels at 70% of your fast flight speed.",
+		"Buildings Doom throws explode after six seconds in the air. Your regular shots fade away if they miss.",
+		"## Escaping Starlake",
+		"When Doom reaches 25% health, you have 15 seconds to escape. Reaching the bridge is enough.",
+		"The green blast kicks up a ring of spray at the shoreline, then fades to reveal the ruins in one continuous shot.",
+		"Destroyed buildings and streetlights go dark. Cars and pedestrians stay out of the ruins until you start a new game.",
+		"Traffic stops appearing on the bridge after the blast. Drivers heading toward the ruins turn around and head back to Eastmere.",
+		"## Sights and sounds",
+		"Watch the skyline reflected in the pylon's steel and brass. Dust follows the tower all the way down, and sea foam moves with the waves.",
+		"Listen for new sounds as Doom drains your powers, the pylon falls and the fight ends.",
+		"## Reading past updates",
+		"Open Changelog in PlayPureChaos to revisit earlier versions. In the game, scroll longer notes with the mouse wheel, Page Up and Page Down, or the controller shoulder buttons."
 	],
 	"2.13.3": [
-		"Doom's bomb is one giant, solid ball of green fire. Nothing covers the camera any more, the scene has its old length, and the whole city is drawn however far away it is.",
-		"Doom tears a green portal open in the ground with two thick, crackling beams, and the pylon rises out of it.",
-		"Awakened Doom attacks 10 % more often and has a new attack: eight seconds of missiles that follow Wanda for three seconds each.",
-		"When Doom throws Wanda she flies through the buildings in her way, roofs too. Breaking free of his grip takes a tenth fewer presses.",
-		"A red X marks the powers the pylon has stolen."
+		"## Dodging Doom",
+		"Awakened Doom attacks 10% more often. His new missile barrage lasts eight seconds. Each missile follows you for three seconds, then flies straight ahead.",
+		"Breaking free of his grip takes 10% fewer button presses. If he throws you, you can crash through walls and roofs.",
+		"A red X marks what the pylon has taken, including your charged blast, spell wheel and equipped spell.",
+		"## A clearer view",
+		"Doom fires two crackling beams into the ground to open a green portal. Watch for the pylon rising through it.",
+		"The camera stays clear during Doom's attack on the city. You can see the full skyline in the distance and one huge ball of green fire above it. The scene is back to its original length."
 	],
 	"2.13.2": [
-		"Doom's bomb burns deep green, swallows the city and then rolls over the camera. Nothing of the city can be seen while it goes.",
-		"When the dust parts, only black ground and rubble are left: no trees, lamps, cars or people.",
-		"The camera shakes hard and fast while the bomb goes off. The camera shake option sets how much."
+		"## The fall of Starlake",
+		"Doom's green blast rolls across the city and out over the bay, hiding the buildings as they disappear. You'll see the full explosion even if you miss the escape.",
+		"When the dust clears, only scorched ground and rubble remain. Trees, lights, furniture, cars and people are gone.",
+		"If the explosion shakes the view too much, lower Camera shake in Settings."
 	],
 	"2.13.1": [
-		"Burn marks follow the slope of the beach and the bridge, so the ground no longer cuts them off.",
-		"Hulk no longer lies about on the beach. He lands on his feet and jumps straight back to the road.",
-		"The bridge has steady traffic and people walking across. Streets are busier and stay busy as Wanda runs or flies through them."
+		"## Back in the fight",
+		"Knock Hulk onto the beach and he'll land on his feet and jump back to the road. He can't be knocked down again on the way back.",
+		"## Busier streets",
+		"Cars cross the bridge both ways and people walk along both sides. Streets stay busy as you run or fly past. Lower graphics settings still show fewer cars and people.",
+		"Burn marks follow sloping sand and the bridge deck. They no longer cut off abruptly or hang over the waterfront."
 	],
 	"2.13.0": [
-		"Doom's pylon unfolds when it is out: feet dig into the ground, plates and a crown open, gears turn. Wanda's power streams into it from her whole body.",
-		"Beams stop on the body they hit, with a bright core, sharp shards and sparks. This includes the end of the Hulk.",
-		"Doom's rise and throw run in one smooth shot, and he stays in view. The explosion covers the whole city before the buildings go. Captions are gone.",
-		"Thrown buildings bring down others on their way and explode harder. Doom has 60 % more health, his pylon 30 %.",
-		"Fire surrounds Doom and Wanda once they awaken, and her wings grow out of her back. Awakening cannot be used twice.",
-		"The camera moves a little as Wanda runs and flies, much more when she is knocked down, and shakes lightly at large magic explosions."
+		"## Taking on Doom",
+		"Doom has 60% more health and his pylon has 30% more. Buildings he throws can bring down others along the way. The explosions look bigger but deal the same damage.",
+		"Watch the pylon plant its feet, unfold and light up as it pulls magic from Wanda. When it falls, you can see that power flow back to her.",
+		"Flames surround both fighters when they awaken, and Wanda's wings grow from her shoulders. The spell wheel shows when Awakening is already active so you can't trigger it twice.",
+		"## A clearer view of the action",
+		"The camera follows Doom as he rises and throws the energy ball. The blast covers the city before the buildings disappear. The scene now plays without captions.",
+		"Beams stop where they hit and scatter sparks on impact, including in the final moments of both boss fights.",
+		"The camera moves gently as you run and fly, then jolts on heavy hits. Set Camera shake to zero to turn this off."
 	],
 	"2.12.0": [
-		"Both cities have beaches now, with rocks, shells, driftwood, dune grass and umbrellas. Waves run up the sand.",
-		"The water is clear at the shore, then turquoise, then deep blue. Foam gathers on sand and around rocks, and far water mirrors the sky.",
-		"Footprints stay in the sand for a while. The waves wash away those near the water.",
-		"Street lamps, car lights and magic have a soft halo. Cars light the road ahead and glow red behind.",
-		"Soft shade gathers under furniture and cars, in corners and in gaps. The edges of walls and boxes are rounded and catch the light."
+		"## Explore the beaches",
+		"Walk down to the water in either city. Look for shells, driftwood, dune grass and umbrellas along the sand.",
+		"Cars and people that land on the beach stay on the sand. Footprints last up to 45 seconds unless a wave washes them away first.",
+		"Clear shallows turn turquoise and then deep blue. Foam gathers around rocks, and distant water reflects the sky.",
+		"## City lights",
+		"Streetlights and magic have a softer glow. On Balanced or higher, nearby cars light the road ahead at night and show red taillights.",
+		"On High or higher, look for softer shadows under cars and furniture. Ray tracing uses its own shadows. Rounded edges on walls and ledges catch the light."
 	],
 	"2.11.16": [
-		"Doom's cutscenes are new, with clear shots and short captions. The view of the falling city is free of haze, and the portal is plain green.",
-		"New attack: Doom grabs you with his magic. Mash jump to break free, or he throws you into a tall building and you cannot recover until you land.",
-		"Doom and his pylon have twice the health. His sounds are much louder, and his energy ball and attacks have finer detail and clean edges.",
-		"Everywhere outside the red walls is now safe from the falling ball.",
-		"Awakening has a longer, more dramatic scene. Motion blur now covers the sky and fast turns evenly, and Wanda stays sharp."
+		"## Escaping Doom's grip",
+		"Dash, shield or keep your distance when Doom flies in to grab you. If he catches you, press Jump repeatedly to break free.",
+		"If you run out of time, he'll throw you into a building. You can recover once you land.",
+		"Doom and his pylon now have twice as much health. During the city attack, anywhere outside the red walls is safe, including the bay and the air above it.",
+		"## Cutscenes and effects",
+		"Doom's scenes have clearer camera angles, short captions and a new ending. You can see the city through the haze, and his portal is green.",
+		"Doom's attacks are louder, with sharper edges on his energy ball and smaller sparks around him.",
+		"Awakening has a longer scene. Turn off Cinematic casts to skip it. Fast camera turns now blur the sky more evenly while keeping Wanda sharp."
 	],
 	"2.11.15": [
-		"Doctor Doom has new, snappier animations. He aims his arm at you, leans into flight, flinches when hit and his cape moves with the wind.",
-		"Doom no longer gets stuck in buildings or on walls, and he keeps some distance instead of standing inside you.",
-		"The cars he throws reach you more reliably. Roofs and the bridge deck stop his lightning."
+		"## Fighting Doctor Doom",
+		"Doom keeps his distance and no longer gets stuck against walls or inside buildings.",
+		"Watch his arm to see where he's aiming. He leans into flight, reacts to hits and trails his cape behind him.",
+		"His thrown cars are more accurate, and Awakening no longer pulls them from his grip. Take cover under a roof or the bridge to avoid his lightning."
 	],
 	"2.11.14": [
-		"Game Over follows Wanda's landing. Restart during the Hulk fight returns you to the start of the fight in the same city.",
-		"Banner's camera stays clear. Hulk breaks streetlights. His charged clap deals 65 to 90 damage across the map. Smash reaches 38 metres.",
-		"Hulk leaps off docks and through buildings. When launched, he bounces three times and slides. He cancels interrupted throws.",
-		"Patrols spot Wanda in flight. In Seen, the minimap flashes red and blue. Five seconds out of sight restores Searching and vision cones.",
-		"Landing ends Awakening's flight effects. PlayPureChaos shows changes after updates. Motion blur is stronger and charged shots are quieter."
+		"## Retry the Hulk fight",
+		"Game Over appears after Wanda hits the ground. Choose Restart during the Hulk fight to try again in the same city without collecting the runes again.",
+		"The camera stays clear during Banner's transformation. Hulk breaks streetlights, jumps off docks and crashes through buildings.",
+		"Launch Hulk and he'll bounce three times before sliding to a stop. Interrupt a throw and he'll drop the attack.",
+		"His charged thunderclap deals 65 to 90 damage anywhere on the map. Hulk Smash reaches 38 meters.",
+		"## Losing a patrol",
+		"Patrols can spot you in the air. When you're Seen, the minimap flashes red and blue.",
+		"Stay out of sight for five seconds to return to Searching. The cones on the minimap show where patrols are looking.",
+		"## Other fixes",
+		"Landing clears the flight effect during Awakening. Charged shots are quieter and motion blur is a little stronger.",
+		"PlayPureChaos shows you what changed after an update."
 	],
 	"2.11.13": [
-		"PlayPureChaos shows a progress bar and percentage while an update downloads.",
-		"The bar stays full while the launcher verifies the download. You can cancel to play offline."
+		"## Track your download",
+		"A gold bar and percentage show how much of the update has downloaded. At 100%, the launcher checks the files before installing them.",
+		"Want to play now? Choose Cancel to keep playing your installed version offline."
 	],
 	"2.11.12": [
-		"PlayPureChaos can now check GitHub Releases for updates when it opens.",
-		"Choose Updates in the standalone launcher to set your repository. You can cancel a download and play offline."
+		"## Automatic updates",
+		"Open Updates in PlayPureChaos, enter the game's GitHub repository and choose Save & check. The launcher will check for new versions each time you open it.",
+		"The launcher checks the download and version before replacing files. If the launcher itself changes, it restarts to finish the update.",
+		"You can cancel the download and play offline."
 	],
 	"2.11.11": [
-		"Blink and phasing now share a three-second cooldown. Watch the countdown on the Blink icon.",
-		"Collapsing buildings rumble as they fall. The sound slows and fades as the rubble settles."
+		"## Teleporting",
+		"Blink and phasing share a three-second cooldown in Combat and Sandbox. Check the Blink icon to see when you can teleport again.",
+		"If something blocks your teleport, you can try again right away.",
+		"## Building sounds",
+		"Buildings rumble as they fall. The sound slows and fades as the rubble settles. Adjust it with Effects volume."
 	],
 	"2.11.10": [
-		"Check my PC in the launcher recommends graphics settings for your hardware. You can review them before applying.",
-		"Awakening now recharges in 120 seconds from cast. Its effects last 22 seconds."
+		"## Recommended Graphics Settings",
+		"Unsure which graphics settings are best for your PC? Select Check my PC in the launcher to get recommendations.",
+		"The check runs on your PC. Review the suggestions before deciding whether to apply them.",
+		"## Gameplay Balance",
+		"Awakening now has a two-minute cooldown in both Combat and Sandbox. Pick your moment to unleash it.",
+		"The timer starts as soon as you activate Awakening. It still lasts 22 seconds, leaving 98 seconds to wait once it ends."
 	],
 	"2.11.9": [
-		"Hulk now has 1,560 HP, up from 1,300.",
-		"Wanda's Chaos bolts have a wider glow and trail. They deal the same damage."
+		"## A tougher Hulk",
+		"Hulk now has 1,560 HP, up from 1,300. That's 20% more health to work through.",
+		"## Wanda's attacks",
+		"Regular Chaos bolts have a wider glow and trail, making them easier to follow. Damage and blast radius stay the same."
 	],
 	"2.11.8": [
-		"Wanda regenerates health 10% more slowly. Officers and soldiers wait longer between shots.",
-		"Tanks and all helicopters fire rockets. Hulk's thunderclap now shows when to break his guard and when it breaks."
+		"## Surviving a fight",
+		"Wanda recovers health 10% more slowly. Officers and soldiers give you more time between shots.",
+		"Tanks and helicopters fire only rockets. Police and SWAT helicopters fire one at a time. Army helicopters fire in pairs.",
+		"## Stopping Hulk's thunderclap",
+		"When you see “Break Hulk's Guard!” during the charge, keep attacking. “Guard Broken!” confirms you've interrupted him."
 	],
 	"2.11.7": [
-		"Change graphics, gameplay, sound and controls from the launcher before you play.",
-		"Choose Back to launcher to save changes. Play starts the game."
+		"## Set up before you play",
+		"Open Settings or Controls in the launcher without starting the game. Adjust graphics, the world, gameplay, sound and controller settings, or reassign any of the 30 actions.",
+		"Choose Back to launcher to save your changes, then Play when you're ready."
 	],
 	"2.11.6": [
-		"Worker threads now blend Wanda's movement, pose airborne characters, update outdoor rubble and check which trees and props are visible.",
-		"Ray tracing reuses the city's vehicle models and debris keeps its color between updates."
+		"## Smoother busy fights",
+		"Fights should run more smoothly when characters, debris and scenery are all moving across the screen.",
+		"Cars take less work to draw with ray tracing on. Flying debris keeps its color as it moves."
 	],
 	"2.11.5": [
-		"Fixed missing scenery and broken images when switching from Standard or NVIDIA DLSS to AMD FSR 2.2 in Settings."
+		"## Switching to AMD FSR",
+		"Fixed a problem that could make scenery disappear or scramble the picture in Settings and during play when switching from Standard or NVIDIA DLSS to AMD FSR 2.2."
 	],
 	"2.11.4": [
-		"Open Settings or Controls in the launcher to adjust the game before you play.",
-		"Rebind the six quick casts and pause in Controls. The wheel shows the shortcuts you choose.",
-		"Starlake has a new city ambience with the bustle of pedestrians and traffic.",
-		"Wanda has lighter footsteps on the street and indoors."
+		"## Your shortcuts",
+		"Open Settings or Controls in the launcher before loading the city. You can reassign all six quick casts and Pause. The spell wheel shows your chosen shortcuts.",
+		"## The sounds of Starlake",
+		"Listen for traffic and pedestrians as you explore. Wanda's footsteps sound lighter, with seven variations outside and four indoors.",
+		"Use City ambience to adjust street noise and Effects volume to adjust footsteps."
 	],
 	"2.11.3": [
-		"Hulk has new comic-book lettering for his entrance and defeat. The health bar shows just HULK.",
-		"The minimap moved to the bottom left. Your Scarlet Runes, destruction points and countdown now sit in the top right.",
-		"The title screen shows the current version and opens the Changelog."
+		"## Finding your way",
+		"The minimap moved to the bottom left. Look in the top right for Scarlet Runes, destruction points and the countdown.",
+		"The title screen shows your version. Choose Changelog to browse past updates with the mouse, arrow keys or D-pad.",
+		"## Hulk's entrance",
+		"New comic-book lettering announces Hulk's arrival and defeat. His health bar simply reads HULK."
 	],
 	"2.11.2": [
-		"Buildings sink into a cloud of dust before the walls break apart. The ground floor stays visible as the rest comes down.",
-		"Falling buildings and dust clear the camera's view during Hulk's arrival.",
-		"Hulk clenches his fists and turns his knuckles forward as he roars."
+		"## Falling buildings",
+		"The ground floor stays in place as the rest of the building comes down. The walls break up inside a cloud of dust that clears after about seven seconds.",
+		"## Hulk's arrival",
+		"Buildings fall away from Hulk and the dust stays behind him, giving you a clear view as he clenches his fists and roars."
 	],
 	"2.11.1": [
-		"The camera sits higher over Wanda's shoulder for a clearer view ahead.",
-		"Hulk attacks more often, makes longer leaps and follows turns in the air. He can grab you after a charge or from a wall.",
-		"Hulk throws cars without using them for cover."
+		"## Dodging Hulk",
+		"Hulk attacks about 25% more often and makes longer leaps. He can grab you after a charge or by jumping off a wall, even when you're flying.",
+		"He can follow a turn in midair. Try a late sidestep, Blink or a shield to escape his grip.",
+		"Hulk still throws cars, but he no longer uses them for cover.",
+		"## Camera",
+		"The camera sits higher over Wanda's shoulder so you can see what's ahead."
 	],
 	"2.11.0": [
-		"Hulk can crash through roofs and floors, even while holding Wanda. He can also shield himself with a car and throw it.",
-		"Wanda charges her blast in front of her palms. Wait for the gold ring before releasing it.",
-		"Hulk grew by 15 percent. A field of view slider lets you adjust the closer camera."
+		"## Hulk breaks through",
+		"Hulk is 15% bigger. He can crash through roofs, walls and floors, even while holding Wanda.",
+		"Hulk can block shots with a car for about four seconds before throwing it. Try attacking from the side or hitting the ground beside him with a charged blast.",
+		"## Charging a shot",
+		"Wanda holds the blast out in front of her palms. Wait just over a second for the ring around your aim to turn gold, then release.",
+		"Let go early and the shot cancels without a cooldown.",
+		"## Camera",
+		"Prefer a wider view with the closer camera? Set Field of view under Settings > Gameplay. Choose 50 to 90 degrees, with 62 as the default."
 	],
 	"2.10.1": [
-		"Wanda's earlier gameplay animations returned alongside the new title and standing idle.",
-		"Banner and Hulk regained their earlier arrival sequence through the transformation, roar and clap."
+		"## Familiar moves return",
+		"Wanda uses her v2.9.1 movements again when walking, running, hovering, flying, casting and fighting. She keeps her new standing pose and title screen animation.",
+		"Banner's transformation and Hulk's first roar and clap are back to their earlier versions. Hulk keeps his newer fighting moves and ending.",
+		"Wanda's hair and the people of Starlake keep their v2.10 animations."
 	],
 	"2.10.0": [
-		"New Blender animations cover Wanda, Hulk, Banner, civilians, police and soldiers.",
-		"Wanda's long hair settles back over her shoulders after a deep bend."
+		"## New moves across Starlake",
+		"Wanda has new movements for everything from takeoff and landing to shielding and casting all 14 spells.",
+		"Banner's arrival and Hulk's attacks, grabs, knockdowns and final moments have been animated again from scratch.",
+		"People in the city now move differently as they work, run, take cover and get back up. Police and soldiers have new reactions in combat.",
+		"## Hair and movement",
+		"Feet stay planted during heavy hits. Wanda's long hair settles back over her shoulders after a deep bend.",
+		"Spell cooldowns, motion blur and the performance improvements from v2.9 are unchanged."
 	],
 	"2.9.1": [
-		"The 2.8.2 animations returned for Wanda, Hulk, the arrival sequence and the people of Starlake."
+		"## Familiar animations",
+		"Wanda, Hulk, civilians and anyone you possess use their v2.8.2 animations again. Hulk's original arrival is back too.",
+		"The previous update's cooldowns, jump tracking, smoother wall throws, motion blur and lighting changes are still here."
 	],
 	"2.9.0": [
-		"Strong powers recharge in Combat and Sandbox. The power wheel and equipped glyph show the countdown.",
-		"Hulk can adjust his jump in the air and commits to his landing in the final 0.14 seconds.",
-		"Display settings gained motion blur. Parks have localized mist, the bay has rippled reflections and the skyline fades into blue haze.",
-		"Prepared wall geometry, batched effects and fewer decorative fragments smooth out busy fights."
+		"## Spell cooldowns",
+		"Stronger powers need time to recharge in both Sandbox and Combat. Switching spells won't reset a timer. You can still finish a two-part spell right away.",
+		"Check the countdown on your equipped spell or the wheel. The Power guide also lists the wait for each spell.",
+		"## How long to wait",
+		"Chain Lightning takes 4 seconds. Gale, Gather and Scatter take 6 seconds each. Crush takes 7, Uprising takes 8 and Transmutation takes 10.",
+		"Chaos Vortex, Scarlet Eclipse and Pocket Dimension take 14 seconds each. Time Reversal takes 15 seconds.",
+		"No More Gravity and Distortion take 18 seconds each. Chaos Storm takes 20 and Doppelgängers take 24.",
+		"Probability Shift takes 26 seconds, Reality Rewrite takes 30 seconds and Awakening takes 2 minutes.",
+		"## Fighting Hulk",
+		"Hulk can follow you slightly during a jump. He commits to his landing in the last 0.14 seconds, so a late dodge still works.",
+		"You should see fewer pauses when Hulk rips out a wall or several spells hit at once. Busy fights kick up fewer small fragments.",
+		"## Display options",
+		"Motion blur is on by default. Fast movement leaves a short trail while menus stay sharp. Turn it off under Settings > Display.",
+		"For smoother play at 1080p, try High with DLSS or FSR 2.2 on Quality and ray tracing off. If you want more than 100 FPS, check your frame rate limit and Vertical sync.",
+		"Look for mist under park trees, rippling reflections in the bay and a blue haze over the distant skyline."
 	],
 	"2.8.2": [
-		"Movement and camera turns now interpolate between simulation steps for smoother motion.",
-		"PlayStation icons, controller remapping, vibration and a new Controller tab make gamepad controls easier to customize."
+		"## Smoother movement",
+		"Wanda, traffic and the camera move more smoothly between frames, especially when you turn quickly.",
+		"## Controller options",
+		"Seeing Xbox buttons on a PlayStation controller? Choose PlayStation under Settings > Controller > Button icons.",
+		"Adjust stick speed, sensitivity, inversion, dead zones, triggers and vibration. You can swap sticks and see how they respond as you move them.",
+		"In Controls, select an action and press a button or trigger to reassign it. The two actions swap buttons. You'll also feel impacts and charged spells through the controller."
 	],
 	"2.8.1": [
-		"Settings gained separate tabs for Display, World, Gameplay and Sound.",
-		"Click a setting to choose an option or drag a slider. The frame rate limit offers eight choices."
+		"## Find settings faster",
+		"Settings now has four tabs. Look under Display, World, Gameplay or Sound, then click a choice or drag a slider.",
+		"Under Display, cap your frame rate at 30, 60, 90, 120, 144, 165 or 240 FPS. Choose Off to remove the cap."
 	],
 	"2.8.0": [
-		"Hulk gained Drag and Hulk Smash. In a rage he uses Sky Grab and Building Peel more often.",
-		"Blasts send cars and people away from Wanda. Trees gain detailed leaves and fade near the camera.",
-		"Heavy fights use fewer crowd and rubble updates when the game falls behind."
+		"## Two new Hulk attacks",
+		"Drag lets Hulk catch you in midair, drag you down the street and throw you into a building.",
+		"When Hulk raises both fists and shouts, use the brief pause to get away. Hulk Smash breaks everything within about 27 meters. If you're far away, he can leap closer first.",
+		"When Hulk slams you down, the street breaks beneath you. While enraged, he waits half as long between attacks and uses Sky Grab and Building Peel more often.",
+		"## Fighting near the bay",
+		"Hulk no longer grabs you at the water's edge or throws you out over the bay. After you knock him into the water, you have to wait 45 seconds to do it again.",
+		"His legs stay steadier when he falls with Wanda in his grip.",
+		"## Visibility and performance",
+		"Blasts send people and cars away from you instead of straight up. Heavy fights should run more smoothly when rubble and crowds fill the street.",
+		"The camera sits closer to Wanda. Nearby trees have more detailed leaves and fade when they block your view."
 	],
 	"2.7.0": [
-		"Hulk's rage meter unlocks Sky Grab, Building Peel and a charged thunderclap.",
-		"Heavy hits can send Wanda through buildings. Hulk can burst back out of the bay.",
-		"Bolts follow a target when the reticle turns red."
+		"## Watch Hulk's rage bar",
+		"Hitting Hulk fills the bar under his health. When it's full, he roars and spends 30 seconds moving faster and attacking more often.",
+		"Sky Grab can knock you out of a hover. Press Space to recover before Hulk catches you by the ankle.",
+		"During Building Peel, Hulk tears out a wall and throws it at you. A charged shot opens a hole you can fly through.",
+		"You have 15 seconds to interrupt his charged thunderclap. Keep hitting him until the second bar is empty.",
+		"## Fighting back",
+		"When your crosshair turns red, your bolts follow the target. Heavy hits can send both Wanda and Hulk through buildings.",
+		"Hulk jumps faster and can burst back out of the bay. His first roar is louder, and his arrival uproots nearby trees.",
+		"Trees fade when they block a cutscene. People move apart when they overlap, and police and soldiers wait longer between shots."
 	],
 	"2.6.1": [
-		"Drivers check for space before entering a junction and reverse when they block each other."
+		"## Fewer traffic jams",
+		"Drivers check for space before entering an intersection. If two cars block each other, they can back up and get moving again."
 	],
 	"2.6.0": [
-		"Hulk's attacks gained clearer wind-ups and follow-through. His transformation now unfolds in three surges.",
-		"Wanda steps into casts and bends her knees as she lands. The battle theme starts as Hulk emerges."
+		"## Reading Hulk's attacks",
+		"Watch Hulk shift his weight before a punch. His attacks have clearer wind-ups, giving you a better chance to dodge.",
+		"Fly far enough away and he'll charge through streets and buildings to catch you. After a flying punch he braces for a heavy landing.",
+		"Banner transforms in three bursts. The wall breaks behind him, the roar shatters windows and the clap brings down nearby buildings.",
+		"## Wanda and the battle music",
+		"Wanda steps into her spells and bends her knees as she jumps and lands.",
+		"The battle theme starts as Hulk emerges. Menu music stops when you play, including during pauses and Awakening."
 	],
 	"2.4.0": [
-		"Possession gained Detonate, along with new jumps, falls and landings.",
-		"Awakening unlocks a high-speed boost that destroys nearby structures. Low flight leaves a trail of spray across the bay."
+		"## Detonate",
+		"While possessing someone, press R or D-pad Up to lift them into the air and unleash a blast. Wanda is safe during the move. Turn off Cinematic casts to skip the scene.",
+		"Possessed characters have their own jumps, falls and landings. A long fall ends in a deep crouch.",
+		"## Faster flight",
+		"Hold Shift while flying during Awakening to boost to about 475 km/h and tear through nearby structures.",
+		"Skim the bay to leave a trail of spray beneath Wanda."
 	],
 	"2.3.2": [
-		"Drivers yield at junctions and steer around wrecks. Civilians avoid each other and find their way back into shops.",
-		"Heavy impacts can knock people out. Matter Shift can revive them."
+		"## Getting around the city",
+		"Drivers wait for crossing traffic and steer around wrecks and people in the road. Pedestrians step around each other and find their way back into shops.",
+		"Busy streets should feel smoother when traffic and reflections are both in view.",
+		"## Helping people back up",
+		"A powerful blast, repeated hits, a hard collision or a fall of six meters can knock someone out. Use Matter Shift to bring them back around."
 	],
 	"2.3.1": [
-		"Cars turn at the waterfront. Piers, quay walls and brickwork around broken windows have solid collision.",
-		"The bay has clearer shallows and improved reflections. Spray follows fast flight close to the surface."
+		"## Waterfront fixes",
+		"Cars turn at the end of waterfront streets. If you knock one over the edge, it falls into the bay. Cars entering the bridge are less likely to pile up.",
+		"Wanda can stand on piers and quay walls. Break a window and the surrounding brickwork still stops her from clipping through the wall.",
+		"## Water and lighting",
+		"Fast, low flight kicks up spray. Hovering, wading or standing nearby leaves the water calm.",
+		"The shallows are clearer and reflections line up with the bridge and waterfront. Paper and leaves stay off open water, and the shoreline no longer sounds like rain.",
+		"Fixed rooms turning deep red with ray tracing on."
 	],
 	"2.3.0": [
-		"Eastmere opened across the suspension bridge, with its own shops, parks and traffic.",
-		"Starlake gained changing weather, wet streets, thunder and underwater flight.",
-		"Ray tracing and distant trees received visual fixes."
+		"## Discover Eastmere",
+		"Cross the suspension bridge east of Starlake to explore a second city with its own towers, shops, parks and traffic. Both cities appear on the map.",
+		"People appear inside shops and lobbies before you reach the door. Distant trees keep their shape and color.",
+		"## Storms and underwater flight",
+		"The weather shifts every few minutes. Watch the streets get wet during rain and thunderstorms, or duck under a roof for shelter.",
+		"Dive into the bay to fly underwater at half speed. Sounds become muffled, bubbles drift past and water runs off the camera when you surface.",
+		"Fixed dark or oddly colored views inside buildings and high above the city with ray tracing on."
 	],
 	"2.2.0": [
-		"Sandbox and Combat begin on a South Quay rooftop overlooking the city.",
-		"A short loading screen covers transitions between modes."
+		"## Starting a run",
+		"Start Sandbox, Combat or Restart city on a South Quay rooftop overlooking downtown.",
+		"A short loading screen appears when changing modes. Controls become active once the city is ready.",
+		"The menu music fades out as you enter the city. In this version, you can still hear it while paused or during Awakening.",
+		"## Trying again",
+		"When Wanda runs out of health, Game Over appears after she lands. Choose Restart to try again or Main Menu to return to the title screen.",
+		"During the Hulk fight, Restart restores both fighters to full health and keeps your runes, points and damage to the city."
 	],
 	"2.1.1": [
-		"Wanda holds her firing hand on target while moving or flying.",
-		"Running backwards gained its own stride, with shorter steps and softer knees."
+		"## Firing on the move",
+		"Hold primary fire and Wanda keeps her hand pointed at your target while running, backing away or flying.",
+		"Running backwards uses shorter, quicker steps. Running forward has a little more bounce and a looser arm swing."
 	],
 	"2.1.0": [
-		"Starlake gained a 20-minute day and night cycle, with changing window lights and moonlight.",
-		"Settings lets you hold the time still or jump to a different hour."
+		"## Day and night in Starlake",
+		"A full day lasts 20 minutes. Watch the sun set, windows light up one by one and moonlight spread across the city.",
+		"Found a view you like? Turn off Day and night cycle in Settings to keep it. Use Time of day or press T to jump to another hour."
 	],
 	"2.0.0": [
-		"Sky-colored haze gives the distant skyline more depth. Display settings gained DLSS, FSR 2.2 and ray tracing.",
-		"Charged blasts and Repulsion gained recharge times.",
-		"Flight carries momentum into a fall. A high-speed landing can trigger a chaos explosion."
+		"## A clearer skyline",
+		"High views are less washed out, and the dark band at the horizon is gone. Distant buildings fade into the color of the sky.",
+		"Under Display, try NVIDIA DLSS or AMD FSR 2.2 to improve frame rate. You can also turn on ray tracing for more natural lighting.",
+		"## Timing your attacks",
+		"In both modes, charged blasts need 1 to 2.4 seconds to recharge. Hold R to start charging again when ready.",
+		"Repulsion takes 1.6 seconds to recharge. You can still hold E to lift a group while you wait. Check the icons at the bottom right for the timers.",
+		"## Diving and landing",
+		"Press F in midair and Wanda carries her speed into the fall. She leans into a normal descent and dives headfirst when boosting.",
+		"Wanda can fall at up to 74 meters per second. Land above 66 meters per second to trigger a chaos explosion.",
+		"Wanda's normal run has less bounce. Her sprint stays the same."
 	],
 	"1.9.0": [
-		"Hair moves with Wanda's turns and flight across all nine outfits. She holds a flame on the title screen.",
-		"Chaos magic gained new ribbons, shockwaves and lightning. Powerful spells gained countdowns in Sandbox."
+		"## Wanda's new look",
+		"Hair moves as Wanda turns and streams behind her in flight across all nine outfits. On the title screen she holds a flame of chaos magic.",
+		"Look for curling ribbons, branching lightning, rippling shock waves and brighter spell symbols.",
+		"## Tracking your spells",
+		"Strong spells now recharge in Sandbox as well as Combat. Check the equipped spell, wheel or Power guide for the countdown.",
+		"Crush takes 7 seconds and Transmutation takes 10. Chaos Vortex, Scarlet Eclipse and Pocket Dimension take 14 seconds each.",
+		"Time Reversal takes 15 seconds. No More Gravity and Distortion take 18 seconds each. Chaos Storm takes 20.",
+		"Doppelgängers take 24 seconds, Probability Shift takes 26, Reality Rewrite takes 30 and Awakening takes 2 minutes.",
+		"The second cast of No More Gravity or Pocket Dimension still works immediately so you can finish the spell."
 	],
 	"1.8.1": [
-		"Roof collisions improved around terraces, towers and rooftop equipment.",
-		"Falling buildings shed debris. Time Reversal pulls the rubble back as the walls rise."
+		"## Rooftop landings",
+		"Hold Ctrl to land more reliably on towers, terraces and rooftop equipment. A hard landing after you release boost sends out a shock wave without breaking the roof.",
+		"Opening a room on the top floor leaves its roof intact. To break through on purpose, hold Shift + Ctrl or fly steeply down into it.",
+		"## Rebuilding with magic",
+		"Falling buildings shed debris and kick up dust as the roof hits. Cast Time Reversal to pull the wreckage back together as the walls rise."
 	]
 }
-
