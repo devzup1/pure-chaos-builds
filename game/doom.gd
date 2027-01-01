@@ -443,11 +443,23 @@ func blast_contact(at:Vector3,radius:float,weight:float):
 func vulnerable()->bool:
 	return fighting() and !locked and !escaping() and unit.visible and !unit.world_hold and life>(0. if final_used else FULL*.25)
 
+# Let hover steering absorb the push without interrupting an attack or
+# restarting the heavy-hit recovery window on every lightning strike.
+func spell_hit(push:Vector3,damage:float):
+	if !vulnerable():return
+	var resist:float=recoil.current_resistance(age)
+	push*=1.-resist
+	if recoil.state==recoil.READY:velocity+=push
+	_take_hit(push,damage*(1.-resist))
+
 func struck(v:Vector3,heavy:=false,direct:=true):
 	if !vulnerable() or (!heavy and age-last_hit<.064):return
 	last_hit=age
 	var damage:=clampf(v.length()*1.36,4.,76.)
 	if heavy:damage*=recoil.hit(self,v,direct)
+	_take_hit(v,damage)
+
+func _take_hit(v:Vector3,damage:float):
 	life=maxf(0. if final_used else FULL*.25,life-damage)
 	rig.jolt(v,remap(damage,4.,76.,.22,1.))
 	fx.flash(core(),1.7,RED,.82)

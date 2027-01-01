@@ -120,8 +120,9 @@ func _burst(g,point:Vector3,dir:Vector3,boosted:bool,building:bool):
 	g.fx.kick=maxf(g.fx.kick,.17*scale)
 	g.punch=maxf(g.punch,2.4*scale)
 	g.fx.light(point,4.*scale,5.*scale)
-	g.fx.wave(point,4.6*scale,g.fx.CRIMSON,.25)
-	for i in (14 if boosted else 8):
+	if g.invisible:g.sue.look.hit(point,4.6*scale,dir,1.)
+	else:g.fx.wave(point,4.6*scale,g.fx.CRIMSON,.25)
+	for i in (0 if g.invisible else 14 if boosted else 8):
 		var scatter:=Vector3(randf_range(-1.,1.),randf_range(-1.,1.),randf_range(-1.,1.))
 		g.fx.mote(point+scatter*.3,dir*randf_range(6.,15.)+scatter*7.,randf_range(.07,.16),randf_range(.13,.37))
 	if building:g.sound.cue("hit",point,scale*.82,.85)
@@ -140,7 +141,7 @@ func move(g,dt:float,v:Vector3,drive:Vector3,boost:bool,landing:bool)->Vector3:
 	var held:=false
 	var punched:=false
 	refresh(g,body.position,v*dt)
-	if thrust or v.length_squared()>73.96:
+	if (thrust or v.length_squared()>73.96) and !(g.invisible and g.flying and !boosting):
 		for i in 4:
 			if not body.test_move(body.global_transform,v*dt,_hit,.003):break
 			var normal:=_hit.get_normal()

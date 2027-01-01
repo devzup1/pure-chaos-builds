@@ -9,6 +9,7 @@ uniform float bump_strength = 0.0;
 uniform int kind = 0;
 uniform float threshold = 0.;
 uniform float surge = 0.;
+uniform bool polar = false;
 uniform float spell = 0.;
 uniform float vibrance = 1.115;
 uniform bool dedicated_iris = false;
@@ -31,7 +32,7 @@ void fragment(){
 	float reflectivity = .31;
 	vec3 aura = vec3(0.);
 	vec3 warm = vec3(1.,.84,.73);
-	vec3 crimson = vec3(1.,.012,.052);
+	vec3 crimson = polar ? vec3(.035,.56,1.) : vec3(1.,.012,.052);
 	if(kind==1 || kind==3){
 		saturate = 1.042;
 		matte = .68;

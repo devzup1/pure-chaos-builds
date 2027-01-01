@@ -1,7 +1,7 @@
 extends Node3D
-const CRIMSON=Color(1.0,.014,.065)
+var CRIMSON:=Color(1.0,.014,.065) # these two are the colours of whoever is played: see palette()
 const GOLD=Color(1.,.26,.058)
-const LILAC=Color(.6,.12,1.)
+var LILAC:=Color(.6,.12,1.)
 const SCARLET=Color(1.,.03,.045)
 const EMBER=Color(1.,.2,.05)
 var ball=SphereMesh.new()
@@ -40,6 +40,7 @@ var pulse=0.
 var trail=[[],[],[]]
 var puffs={}
 var clouds={}      # the smoke of falling buildings has a supply of its own
+var extra:=[]      # more of them, from whoever keeps some of their own
 var haze_look=ShaderMaterial.new()
 
 var cold:=false # his magic burns without flame or smoke of its own
@@ -159,7 +160,15 @@ func _spawn(pool:Dictionary,xf:Transform3D,tint:Color,life:float):
 	pool.mm.set_instance_color(i,tint)
 	pool.until=maxf(pool.until,time+life)
 
-func light(pos:Vector3,intensity:float,reach:float,color=Color("ff143e")):
+var glow:=Color("ff143e")
+
+## Chaos magic is red and violet; the Invisible Woman's fields are blue.
+func palette(blue:bool):
+	CRIMSON=Color(.1,.66,1.18) if blue else Color(1.0,.014,.065)
+	LILAC=Color(.36,.5,1.15) if blue else Color(.6,.12,1.)
+	glow=Color(.49,1.,1.6) if blue else Color("ff143e")
+
+func light(pos:Vector3,intensity:float,reach:float,color=glow):
 	if !_in_view(pos,reach) or (_eye_at.distance_squared_to(pos)>pow(115.+reach,2.) and _extent.y>0.):return
 	# Repeated hits in one place brighten one lamp; a new place takes the dimmest. Live lamps are never cut off.
 	var best:=1
@@ -572,9 +581,9 @@ func start(dt:float):
 	for o in auras.values():o.visible=false
 	_thread_count=0
 	_ribbon_count=0
-	for pool in [sparks,puffs,clouds]:
+	for pool in [sparks,puffs,clouds]+extra:
 		pool.node.visible=time<pool.until
-		pool.look.set_shader_parameter("now",time)
+		if pool.node.visible:pool.look.set_shader_parameter("now",time)
 	var burst_count:=0
 	var shells:=0
 	var cores:=0

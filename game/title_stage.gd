@@ -160,6 +160,7 @@ func _sparks():
 func enter(g):
 	if _active:return
 	_active=true
+	g.dress(g.wanda_skin)
 	_prior_sun=g.lighting.sun.visible
 	g.lighting.sun.visible=false
 	g.city.set_time(22.)
@@ -177,6 +178,7 @@ func enter(g):
 func leave(g):
 	if not _active:return
 	_active=false
+	g.dress(g.skin_index)
 	visible=false
 	g.lighting.sun.visible=_prior_sun
 	g.city._faces.set_shader_parameter("title_burn",false)

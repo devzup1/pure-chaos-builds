@@ -29,6 +29,9 @@ var _out_of_sight:=0.
 var _last_sighting:=Vector3.ZERO
 var _search_center:=Vector3.ZERO
 var _search_time:=0.
+var unseen:=0.     # seconds since anyone last saw the player
+var homeward:=false # they have given up: each one leaves once nobody is looking
+var _home_time:=0.
 var due:=0.
 var rng:=RandomNumberGenerator.new()
 var boss=preload("res://gravemaw.gd").new()
@@ -52,6 +55,7 @@ const FLAT:=Vector3(1.,0.,1.)
 const SIGHT_HALF_ANGLE:=deg_to_rad(50.)
 const SIGHT_COS:=cos(SIGHT_HALF_ANGLE)
 const LOST_SIGHT_DELAY:=5. # uninterrupted seconds outside every active field of view
+const FORGET:=60. # unseen this long, the runes go out
 const AWAY=9 # world_hold of a helicopter that is not here, so no spell can touch it
 # main rotor, tail rotor, hits it can take, height of the middle
 const AIR={police=["heli_police",Vector3(0.,1.99,0.),Vector3(-.08,1.82,5.76),2.5],swat=["heli_swat",Vector3(.03,3.92,0.),Vector3(.1,4.47,10.84),4.],army=["heli_army",Vector3(0.,3.31,0.),Vector3(-.55,3.6,8.43),5.]}
@@ -124,6 +128,8 @@ func stand_down():
 	_last_sighting=Vector3.ZERO
 	_search_center=Vector3.ZERO
 	_search_time=0.
+	unseen=0.
+	homeward=false
 	for a in g.pop.people:
 		if a.guard and a.order!="possess":_dismiss(a)
 	for a in g.pop.cars:
@@ -159,11 +165,12 @@ func earn(amount:float,at:Vector3):
 	while runes<STEPS.size() and points>=STEPS[runes]:
 		runes+=1
 		flare=1.
-		if runes==STEPS.size():finale=10.
+		if runes==STEPS.size() and !g.patrol_only:finale=10.
 		due=0.
 	if previous!=runes:
+		homeward=false
 		if !seen:_search_at(at)
-		g.notice("Scarlet Rune %d   /   %s"%[runes,NAMES[runes-1]],2.6)
+		g.notice("Scarlet Rune %d   /   %s"%[runes,("Maximum response" if runes==6 and g.patrol_only else NAMES[runes-1])],2.6)
 		g.sound.ui("ui_open",.8,.62)
 
 ## How far the next rune has filled, 0 to 1.
@@ -181,6 +188,7 @@ func sight_direction(a)->Vector2:
 	return Vector2(-a.basis.z.x,-a.basis.z.z).normalized()
 
 func can_scan(a)->bool:
+	if g.invisible and g.sue.blinded.get(a,0.)>g.sue.age:return false
 	if !a.visible or a.broken or a.sinking or g.pop._busy(a):return false
 	if a.kind=="heli":return a.hostile and a.strength>0. and a.dying<0.
 	return a.job!="" and !a.moved and a.wear<.84
@@ -218,6 +226,16 @@ func sense(dt:float,here:Vector3):
 		seen=false
 		_out_of_sight=0.
 		return
+	if g.invisible and g.sue.hidden:
+		if seen and g.sue.hidden_time>=2.:
+			seen=false
+			_out_of_sight=0.
+			_search_at(_last_sighting)
+			_aim_bias.clear()
+			for a in _vehicles:a.aim=-1.
+		if !seen:_search_time+=dt
+		return
+	if g.invisible and g.sue.active("ghost"):here=g.sue.false_position()
 	if _spotted(here):
 		seen=true
 		_last_sighting=here
@@ -281,14 +299,43 @@ func step(dt:float,here:Vector3):
 			boss.arrive()
 	boss.tick(dt)
 	if doom and boss.on:return
+	if homeward:_go_home(dt)
+	unseen=unseen+dt if runes>0 and !seen and !boss.on else 0.
+	if unseen>=FORGET:_forget()
 	if runes==0:return
 	g.pop._alarm=maxf(g.pop._alarm,1.)
 	due-=dt
 	if due<=0.:
-		due=.8
+		due=.42 if g.patrol_only and runes==6 else .8
 		_muster(here if seen else _search_center)
 
 # ---- who comes, and who goes home ----
+
+func _forget():
+	points=0.
+	runes=0
+	finale=-1.
+	unseen=0.
+	homeward=true
+	_home_time=0.
+	due=0.
+	g.notice("You lost them   /   Wanted level cleared",2.6)
+	g.sound.ui("ui_open",.8,1.2)
+
+## They keep searching while the player looks on, so nobody vanishes in plain sight. After half a minute they go regardless.
+func _go_home(dt:float):
+	_home_time+=dt
+	due-=dt
+	if due>0.:return
+	due=.8
+	var left:=0
+	for a in _officers+_vehicles+units:
+		if !a.visible or a.order=="possess" or (a.kind=="heli" and a.world_hold==AWAY):continue
+		if g.pop._busy(a) or (_home_time<30. and g.pop._watched(a)):left+=1
+		elif a.kind=="heli":_leave(a)
+		elif a.kind=="car":_garage(a)
+		else:_dismiss(a)
+	homeward=left>0
 
 func _muster(here:Vector3):
 	var ready:={}
@@ -332,6 +379,7 @@ func _muster(here:Vector3):
 	var sent:=false
 	var lifted:=false
 	var roster:Dictionary=FORCE[runes]
+	if runes==6 and g.patrol_only:roster={cop=2,swatvan=2,humvee=5,tank=3,police=1,swat=2,army=2}
 	var kinds:=roster.keys()
 	kinds.reverse()
 	for kind in kinds:
@@ -410,7 +458,7 @@ func drive(a,dt:float):
 		return
 	var fwd:Vector3=a.heading
 	var side:=fwd.cross(Vector3.UP)
-	var here:Vector3=g.pop._player if seen else _search_center
+	var here:Vector3=reported_position() if seen else _search_center
 	var rest:float=(here-a.position).dot(fwd)-a.gap
 	for c in g.pop.cars:
 		if c==a or !c.visible or c.broken or c.free_fall:continue
@@ -523,9 +571,13 @@ func enlist(p,at:Vector3,role:String,arm:String,strength:=2.):
 # ---- officers and soldiers on foot ----
 
 ## Where this fighter wants to go. The crowd's own walking code takes them there.
+func reported_position()->Vector3:
+	if g.invisible and g.sue.misdirecting():return g.sue.false_position()
+	return g.pop._player
+
 func fight(a,dt:float)->Vector3:
 	if boss.on:return Vector3.ZERO
-	if runes>0 and !seen:
+	if (runes>0 or homeward) and !seen:
 		a.raised=move_toward(a.raised,0.,dt*5.)
 		a.duck=move_toward(a.duck,0.,dt*4.)
 		a.pitch=move_toward(a.pitch,0.,dt*5.)
@@ -537,7 +589,7 @@ func fight(a,dt:float)->Vector3:
 		var phase:float=_search_time*.19+float(a.slot)*2.4
 		var patrol:=origin+Vector3.RIGHT.rotated(Vector3.UP,phase)*14.
 		return ((patrol-a.position)*FLAT).limit_length(3.6)
-	var here:Vector3=g.pop._player
+	var here:Vector3=reported_position()
 	var to:Vector3=here-a.position
 	var look:Vector3=(to*FLAT).normalized()
 	var span:=to.length()
@@ -581,7 +633,7 @@ func fight(a,dt:float)->Vector3:
 	# heads down between shots, up just before the next one
 	var low:=1. if a.cover and settled and a.cooldown>.5 else .22 if a.cover else 0.
 	a.duck=move_toward(a.duck,low,dt*4.)
-	if a.cooldown<0. and volley<=0.:
+	if a.cooldown<0. and volley<=0. and !g.sue.disabled(a):
 		var from:Vector3=a.position+Vector3.UP*(1.43-.4*a.duck)+look*.62
 		var chest:Vector3=here+Vector3.UP*1.12
 		if g.trace(from,chest):a.cooldown=rng.randf_range(.5,1.)
@@ -607,8 +659,8 @@ func fight(a,dt:float)->Vector3:
 func _gunner(a,dt:float):
 	a.cooldown-=dt
 	var pin:Vector3=a.vehicle_transform()*(RING+PIN)
-	var to:Vector3=g.pop._player+Vector3.UP*1.1-pin
-	if !seen or to.length()>sight_range(a) or g.trace(pin,pin+to):
+	var to:Vector3=reported_position()+Vector3.UP*1.1-pin
+	if !seen or g.sue.disabled(a) or to.length()>sight_range(a) or g.trace(pin,pin+to):
 		a.aim=-1.
 		_aim_bias.erase(a)
 		return
@@ -676,6 +728,11 @@ func _fly(dt:float):
 		var chest:Vector3=g.pop._player+Vector3.UP
 		var pass_:=Geometry3D.get_closest_point_to_segment(chest,s[0],next)
 		s[2]-=dt
+		if g.invisible and g.sue.active("deflect") and pass_.distance_squared_to(chest)<10.:
+			shells.remove_at(i)
+			g.sound.cue("sue_shield",pass_,.72,.84)
+			g.sue.shoot(pass_,g.magic.aim,2)
+			continue
 		if hit or pass_.distance_squared_to(chest)<1.7 or s[2]<=0. or next.y<g.city.SEA-1.:
 			shells.remove_at(i)
 			burst(hit.position if hit else pass_,s[3],s[4],s[5])
@@ -840,6 +897,7 @@ func _pilot(a,dt:float,here:Vector3):
 			a.airborne=0.
 	else:
 		a.orbit+=dt*a.drift
+		if g.invisible:here=reported_position()
 		var last:Vector3=here if seen else _search_center
 		var want:Vector3=last+Vector3(cos(a.orbit),0.,sin(a.orbit))*a.span
 		want.y=maxf(last.y+a.above,maxf(g.city.SEA,g.city.roof_at(want))+8.)
@@ -853,10 +911,10 @@ func _pilot(a,dt:float,here:Vector3):
 		if seen and (to*FLAT).length_squared()>.01:a.yaw=rotate_toward(a.yaw,g.pop._yaw((to*FLAT).normalized()),dt*1.7)
 		else:a.yaw+=dt*.8*signf(a.drift)
 		a.cooldown-=dt
-		if seen and a.cooldown<0. and volley<=0. and to.length()<=sight_range(a) and !g.trace(core,here+Vector3.UP):
+		if seen and !g.sue.disabled(a) and a.cooldown<0. and volley<=0. and to.length()<=sight_range(a) and !g.trace(core,here+Vector3.UP):
 			volley=.045
 			var muzzle:=core+to.normalized()*2.6
-			var target:Vector3=here+Vector3.UP+g.body.velocity*.35
+			var target:Vector3=here+Vector3.UP+(Vector3.ZERO if g.sue.misdirecting() else g.body.velocity*.35)
 			if a.style=="army":
 				a.burst+=1
 				var first:bool=a.burst%2==1
@@ -900,7 +958,7 @@ func draw(ui,row:Vector2):
 			ui.draw_polyline(line,warm.lerp(Color.WHITE,minf(1.,glow+.32*pulse)) if lit else Color(ui.W,.43),2.5 if lit else 1.6,true)
 	var tally:=str(floori(points))+"  /  "+str(int(STEPS[runes])) if !full else str(floori(points))+"  PTS"
 	if finale>=0.:tally+="    "+str(maxi(1,ceili(finale)))+"s"
-	if runes>0 and !boss.on:tally=("SEEN" if seen else "SEARCHING")+"    ·    "+tally
+	if runes>0 and !boss.on:tally=("SEEN" if seen else "SEARCHING   %ds"%ceili(FORGET-unseen))+"    Â·    "+tally
 	var half:float=ui.bold.get_string_size(tally,HORIZONTAL_ALIGNMENT_LEFT,-1,18).x*.5+16.
 	ui.draw_rect(Rect2(row+Vector2(-half,23),Vector2(half*2.,27.)),ink)
 	ui.center(tally,row+Vector2(0.,43.),18,warm if full else ui.W,ui.bold)

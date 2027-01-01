@@ -1,7 +1,7 @@
 extends Node3D
 
-const SKINS=["Avengers: Age of Ultron","Phoenix Chaos","Seaside Sorceress","Witch of the Evil Eye","Chaos Gown","Immortal Sovereign","Emporium Matron","Twisted Conjurer","Zombie Wanda"]
-const IDS=["1038803","1038301","1038503","1038502","1038500","1038300","1038501","1038304","4024001"]
+const SKINS=["Avengers: Age of Ultron","Phoenix Chaos","Seaside Sorceress","Witch of the Evil Eye","Chaos Gown","Immortal Sovereign","Emporium Matron","Twisted Conjurer","Zombie Wanda","Azure Shade","Baxter Building Beauty","Riann Landau","Malice","MCU","Prism Parade","The Life Fantastic"]
+const IDS=["1038803","1038301","1038503","1038502","1038500","1038300","1038501","1038304","4024001","1050502","1050310","1050305","1050500","1050800","1050302","1050300"]
 const START=Vector3(4,.08,17)
 const PERCH=Vector3(85.,23.9,157.) # rooftop at South Quay, facing the downtown towers
 const Hero=preload("res://hero.gd")
@@ -35,6 +35,21 @@ var config=ConfigFile.new()
 var page="title"
 var previous_page="title"
 var skin_index=6
+var wanda_skin:=6
+var sue_skin:=13
+var invisible:=false
+var patrol_only:=false
+var sue=preload("res://sue.gd").new()
+
+func choose_hero(use_sue:bool):
+	sue.reset()
+	invisible=use_sue
+	set_skin(sue_skin if invisible else wanda_skin)
+	magic.change_hero(invisible)
+	equipped=-1
+	shock.tint=sue.BLUE if invisible else shock.CHAOS
+	if ready_for_input:save()
+
 var combat=false
 var doom_selected=false
 var flying=false
@@ -234,7 +249,10 @@ func _ready():
 	glide.setup(self)
 	add_child(sky_works)
 	sky_works.setup(self)
-	set_skin(clampi(skin_index,0,8))
+	wanda_skin=clampi(config.get_value("heroes","wanda",skin_index),0,8)
+	sue_skin=clampi(config.get_value("heroes","sue",13),9,15)
+	sue.setup(self)
+	choose_hero(config.get_value("heroes","invisible",false))
 	_setup_menu()
 	switch_page("title")
 	ready_for_input=true
@@ -268,6 +286,7 @@ func _read_preferences():
 	if !resolution_fits(resolution):resolution=0
 	pad.setup(self)
 	if testing:weather=1 # clear, so every run sees the same city
+	sound.master_volume=config.get_value("audio","master",1.)
 	sound.volume=config.get_value("audio","effects",.8)
 	sound.ambient=config.get_value("audio","ambient",.62)
 	sound.music=config.get_value("audio","music",0. if sound.volume<.005 and sound.ambient<.005 else .52)
@@ -326,12 +345,16 @@ func label(action):
 
 func save():
 	if testing:return
+	config.set_value("heroes","wanda",wanda_skin)
+	config.set_value("heroes","sue",sue_skin)
+	config.set_value("heroes","invisible",invisible)
 	config.set_value("graphics","display_mode",display_mode)
 	config.set_value("graphics","resolution",resolution)
 	for prop in GRAPHICS:
-		config.set_value("graphics",prop,get(prop))
+		config.set_value("graphics",prop,wanda_skin if prop=="skin_index" else get(prop))
 	for action in keys:config.set_value("controls",action,keys[action])
 	pad.save()
+	config.set_value("audio","master",sound.master_volume)
 	config.set_value("audio","effects",sound.volume)
 	config.set_value("graphics","saturation",lighting.env.adjustment_saturation)
 	config.set_value("graphics","brightness",lighting.brightness)
@@ -421,7 +444,24 @@ func pass_time(dt:float):
 
 func set_skin(index:int):
 	skin_index=index
-	if hero.has_method("skin"):hero.skin(skin_index)
+	if index>=9:sue_skin=index
+	else:wanda_skin=index
+	dress(wanda_skin if title_stage and title_stage._active else skin_index) # the title is always Wanda's
+
+## Puts a costume on the model that is shown, with the colours that go with it.
+func dress(index:int):
+	if hero.has_method("skin"):hero.skin(index)
+	fx.palette(index>=9)
+	if rim:rim.light_color=Color("58b8ff") if index>=9 else Color("fc3455")
+
+## A costume for the hero it belongs to, whoever is being played.
+func wear(index:int):
+	if (index>=9)==invisible:
+		set_skin(index)
+		return
+	if index>=9:sue_skin=index
+	else:wanda_skin=index
+	dress(index)
 
 ## A filmed scene is running and the controls wait.
 func staged()->bool:return magic.blast.busy() or wanted.boss.busy()
@@ -436,6 +476,7 @@ func notice(s:String,duration=1.9):
 
 func switch_page(next:String):
 	if ready_for_input and next=="pause":sound.ui("ui_open",.84,.8)
+	if page=="looks" and next!="looks":dress(skin_index)
 	if next in ["looks","options","keys","guide","changelog"] and page in ["title","pause"]:previous_page=page
 	if page=="play" and next!="play":
 		stance_yaw=hero.rotation.y
@@ -446,14 +487,15 @@ func switch_page(next:String):
 		blink_time=-1.
 		ls_time=-1.
 		trigger_state.clear()
+		if invisible:sue.pause()
 		if magic.charging:magic.cancel_hold()
 	page=next
 	shutter.playing=page=="play"
 	frame_watch.reset()
-	preview=page in ["title","boss_select","looks"] or (page in ["options","keys","guide","changelog"] and previous_page=="title")
+	preview=page in ["title","characters","costumes","boss_select","looks"] or (page in ["options","keys","guide","changelog"] and previous_page=="title")
 	if !testing:Input.mouse_mode=Input.MOUSE_MODE_CAPTURED if page=="play" else Input.MOUSE_MODE_VISIBLE
 	ui.enter_page()
-	if page in ["title","boss_select","changelog"]:
+	if page in ["title","characters","costumes","boss_select","changelog"]:
 		if not title_stage:
 			title_stage=preload("res://title_stage.gd").new()
 			add_child(title_stage)
@@ -483,12 +525,15 @@ func switch_page(next:String):
 		camera_tick(.016,true)
 
 func new_game(battle:bool):
+	sue.reset() # a house she was holding goes back
 	steady()
 	life=100.
 	safe=0.
 	pain=0.
 	hero.reset_dive()
 	combat=battle
+	patrol_only=battle and (invisible or patrol_only)
+	if patrol_only or !battle:doom_selected=false
 	wanted.begin(battle)
 	yaw=0.
 	facing=0.
@@ -505,7 +550,7 @@ func new_game(battle:bool):
 	menu_angle=0.
 	switch_page("play")
 	notice("Starlake   /   "+("Combat" if combat else "Free roam"),2.2)
-	sound.cue("launch",PERCH,.58,1.08)
+	sound.cue("sue_launch" if invisible else "launch",PERCH,.58,1.08)
 
 func retry_hulk():
 	steady()
@@ -536,6 +581,7 @@ func restart(home=false):
 	save()
 	if !home:
 		get_tree().set_meta("doom_selected",doom_selected)
+		get_tree().set_meta("patrol",patrol_only)
 		get_tree().set_meta("resume",combat)
 	get_tree().reload_current_scene()
 
@@ -561,7 +607,7 @@ func _open_wheel():
 	blink_time=-1.
 	wheel_saved=magic.variants.duplicate()
 	wheel=true
-	sound.ui("ui_open",.73,1.2)
+	sound.ui("sue_open" if invisible else "ui_open",.73,1.2)
 	ui.pick=-1
 	ui.wheel_axis=Vector2.ZERO
 
@@ -580,9 +626,9 @@ func _close_wheel(confirm:bool):
 	if Input.is_action_pressed("pc_cast"):spam_off=true
 	if commit:
 		equipped=school
-		sound.ui("ui_accept",.65,1.12)
+		sound.ui("sue_accept" if invisible else "ui_accept",.65,1.12)
 		notice("%s   /   %s to cast"%[magic.TITLES[magic.spell(school)],ui.binding("special")],2.15)
-	else:sound.ui("ui_back",.68)
+	else:sound.ui("sue_back" if invisible else "ui_back",.68)
 	ui.pick=-1
 	ui.wheel_axis=Vector2.ZERO
 
@@ -662,6 +708,9 @@ func _input(e):
 			yaw-=e.relative.x*.0025*sensitivity
 			pitch=clampf(pitch-e.relative.y*.0023*sensitivity*(-1. if invert else 1.),-1.34,1.29)
 	if staged() or reeling():return
+	if invisible and sue.lifting():
+		if e.is_action_pressed("pc_lift"):sue.throw_house()
+		return
 	if magic.host:
 		if e.is_action_pressed("pc_heavy"):magic.blast.start()
 		elif e.is_action_pressed("pc_flight"):
@@ -717,6 +766,9 @@ func _input(e):
 		sound.ui("ui_accept",.64,.83)
 		notice(ui.clock_text())
 	if e.is_action_pressed("pc_flight"):toggle_flight()
+	if invisible:
+		sue.input(e)
+		return
 	if e.is_action_pressed("pc_blink") and magic.wait("blink")<=0.:
 		if Input.is_action_pressed("pc_boost"):blink(true)
 		else:blink_time=0.
@@ -754,7 +806,7 @@ func _holds(delta):
 func select(id:int):
 	if magic.charging:magic.release()
 	magic.selected=id
-	sound.ui("ui_accept",.67,.87+id*.024)
+	sound.ui("sue_accept" if invisible else "ui_accept",.67,.87+id*.024)
 	ui.pick=-1
 
 func toggle_flight():
@@ -764,12 +816,13 @@ func toggle_flight():
 	if flying:
 		body.velocity.y=maxf(6.8,body.velocity.y*.33)
 		body.global_position.y+=.075
-		fx.wave(body.position,4.3)
-		fx.light(body.position,3.7,6.)
-		sound.cue("launch",body.position,.84)
+		if invisible:sue.gust(body.position,1.)
+		else:fx.wave(body.position,4.3,fx.CRIMSON)
+		fx.light(body.position,3.7,6.,sue.ICE if invisible else Color("ff143e"))
+		sound.cue("sue_launch" if invisible else "launch",body.position,.84)
 		fx.kick=.065
 	else:
-		sound.cue("cloth",body.position,.51,.85)
+		sound.cue("sue_coast" if invisible else "cloth",body.position,.51,.85)
 
 func blink(through=false):
 	if magic.wait("blink")>0.:return
@@ -825,6 +878,11 @@ func space_free(pos:Vector3)->bool:
 
 ## Small arms fire from the ground. Some go wide, past the hero and into whatever is behind.
 func _shot(origin,dest,hurt:=8.,miss:=.4):
+	if invisible and sue.active("deflect") and !trace(origin,dest):
+		sound.cue("sue_shield",sue.core(),.57,1.11)
+		sue.shoot(sue.core(),magic.aim,0)
+		return
+	if invisible and sue.misdirecting():miss=1.
 	if !combat or trace(origin,dest):return
 	sound.cue("shot",origin,.7)
 	if randf()<miss:
@@ -847,14 +905,15 @@ func _shot(origin,dest,hurt:=8.,miss:=.4):
 ## Damage from anything. True when it got through the shield.
 func harm(amount:float,point:Vector3,push:=Vector3.ZERO)->bool:
 	if !combat or life<=0. or staged():return false
-	if magic.guardian or dash_time>0.:
-		sound.cue("shield_hit",point,.8)
+	if magic.guardian or dash_time>0. or (invisible and sue.lifting()):
+		sound.cue("sue_shield" if invisible else "shield_hit",point,.8)
 		magic.guard_hit=.3
-		fx.wave(point,1.6,fx.CRIMSON,.4)
+		if invisible:sue.look.ring(point,(point-body.position).normalized(),1.,.35,.8)
+		else:fx.wave(point,1.6,fx.CRIMSON,.4)
 		return false
 	if safe>0.:return false
 	if magic.awake>0.:amount*=.5
-	sound.cue("hit",point,.7,.82)
+	sound.cue("sue_hurt" if invisible else "hit",point,.7,.82)
 	life=maxf(0.,life-amount)
 	safe=.3
 	pain=.48
@@ -905,8 +964,9 @@ func _start_fall(push:Vector3):
 		hero.rotation.y=facing
 	hero.toss(push.length())
 	fx.shake(clampf(push.length()*.022,.35,.8))
-	fx.wave(body.position+Vector3.UP,3.4,fx.LILAC,.35)
-	sound.cue("whoosh",body.position,.8,.75)
+	if invisible:sue.look.hit(body.position+Vector3.UP,2.5,push.normalized(),.6)
+	else:fx.wave(body.position+Vector3.UP,3.4,fx.LILAC,.35)
+	sound.cue("sue_boost" if invisible else "whoosh",body.position,.8,.75)
 
 ## She catches herself in the air.
 func recover():
@@ -919,11 +979,13 @@ func recover():
 	body.velocity=body.velocity*.2+Vector3.UP*4.5
 	safe=maxf(safe,.45)
 	hero.right()
-	fx.wave(body.position+Vector3.UP,5.,fx.CRIMSON,.45)
-	fx.light(body.position+Vector3.UP,5.,8.)
-	for i in 18:fx.mote(body.position+Vector3.UP,Vector3(randfn(0.,1.),randfn(0.,1.),randfn(0.,1.)).normalized()*randf_range(4.,9.),.13,.45,fx.CRIMSON if i%3 else fx.LILAC)
+	if invisible:sue.catch_air()
+	else:
+		fx.wave(body.position+Vector3.UP,5.,fx.CRIMSON,.45)
+		fx.light(body.position+Vector3.UP,5.,8.)
+	for i in (0 if invisible else 18):fx.mote(body.position+Vector3.UP,Vector3(randfn(0.,1.),randfn(0.,1.),randfn(0.,1.)).normalized()*randf_range(4.,9.),.13,.45,fx.CRIMSON if i%3 else fx.LILAC)
 	fx.kick=maxf(fx.kick,.06)
-	sound.cue("launch",body.position,.9,1.15)
+	sound.cue("sue_launch" if invisible else "launch",body.position,.9,1.15)
 
 func steady():
 	tumble=-1.
@@ -993,8 +1055,8 @@ func _reel(dt):
 		fx.kick=maxf(fx.kick,.16*hard)
 		fx.dust(body.position,2.5,7)
 		fx.wave(body.position+Vector3.UP*.08,5.*hard)
-		sound.cue("land",body.position,1.,.8)
-		sound.cue("hit",body.position,.7*hard,.7)
+		sound.cue("sue_land" if invisible else "land",body.position,1.,.8)
+		sound.cue("sue_hurt" if invisible else "hit",body.position,.7*hard,.7)
 
 func _crash(pos:Vector3,strength:float):
 	sound.cue("hit",pos,clampf(strength*.52,.18,.64),.75)
@@ -1019,7 +1081,8 @@ func _turn_hero(dt,axes,direction):
 	var directed=magic.cast in [0,1,2,7,8,9,10,11] and not (magic.cast==10 and magic.guardian)
 	var initial=magic.cast!=cast_seen or magic.phase<last_phase
 	aiming=maxf(0.,aiming-dt)
-	if initial and magic.cast>=0:aiming=AIM_HOLD if magic.cast==0 else 0.
+	if invisible and sue.aiming():aiming=maxf(aiming,.3)
+	if initial and magic.cast>=0 and !invisible:aiming=AIM_HOLD if magic.cast==0 else 0.
 	var askew=0.
 	if aiming>0.:
 		# While she fires, her body stays with the reticle and her legs carry her any which way.
@@ -1061,7 +1124,7 @@ func movement(dt):
 	if reeling():
 		_reel(dt)
 		return
-	if Loading.up or staged() or magic.awakening.on:axes=Vector2.ZERO # no walking off the roof before the player can see it
+	if Loading.up or staged() or magic.awakening.on or (invisible and sue.lifting()):axes=Vector2.ZERO # no walking off the roof before the player can see it
 	var speed=Input.is_action_pressed("pc_boost") and (ls_time<0. or ls_time>=.2 or flying)
 	var rising=!wheel_button_lock and Input.is_action_pressed("pc_ascend")
 	var sinking=!wheel_button_lock and Input.is_action_pressed("pc_descend")
@@ -1110,16 +1173,20 @@ func movement(dt):
 		if jump and jump_grace>0:
 			v.y=8.15
 			jump_grace=0.
-			sound.cue("jump",body.position,.54)
+			sound.cue("sue_jump" if invisible else "jump",body.position,.54)
 		elif !grounded:v.y=maxf(-MAX_FALL,v.y-22.*dt)
 		elif v.y<0.:v.y=-.6
 		# a footstep each time a heel comes down
 		var beat=int(hero.motion.gait*2.)
 		if beat!=foot and grounded and axes.length()>.23:
-			sound.cue("wanda_indoor" if sound.indoor>.37 else "wanda_step",body.position,.55 if speed else (.29 if walking else .41),1.08 if speed else (.94 if walking else 1.))
+			var footfall=("sue_" if invisible else "wanda_")+("indoor" if sound.indoor>.37 else "step")
+			sound.cue(footfall,body.position,.55 if speed else (.29 if walking else .41),1.08 if speed else (.94 if walking else 1.))
 			city.prints.step(body.position+direction*(.24 if speed else .16),direction,1. if beat%2 else -1.,.27*HERO_SCALE)
 		foot=beat
+	if invisible:
+		v=sue.follow(v,dt)
 	_turn_hero(dt,axes,direction)
+	if invisible:sue.face_target(dt)
 	v=contacts.move(self,dt,v,direction,speed,sinking)
 	# Flying steeply into the ground is a landing. A shallow brush keeps her in the air.
 	if flying and body.is_on_floor() and !grounded and flight_time>.24 and v.y< -10. and v.y< -.5*v.length():
@@ -1127,16 +1194,19 @@ func movement(dt):
 		flight_time=0.
 	if body.is_on_floor() and !grounded and v.y< -5.:
 		var weight=clampf(absf(v.y)/24.,.28,1.3)
-		sound.cue("land",body.position,.35+.5*weight,1.17-.25*weight)
-		if v.y< -21.:sound.cue("rumble",body.position,.49*weight)
+		sound.cue("sue_land" if invisible else "land",body.position,.35+.5*weight,1.17-.25*weight)
+		if v.y< -21.:sound.cue("sue_thud" if invisible else "rumble",body.position,.49*weight)
 		fx.kick=.15*weight
-		fx.wave(body.position+Vector3.UP*.08,3.5*weight)
+		if invisible:sue.gust(body.position+Vector3.UP*.08,weight)
+		else:fx.wave(body.position+Vector3.UP*.08,3.5*weight,fx.CRIMSON)
 		# Flight contact decides whether to breach. Residual speed after
 		# releasing boost must never blow away a roof we just landed on.
 		var street=body.position.y<city.GROUND-.3
 		if !flying and v.y< -21.:hero.crouch(1. if v.y<= -SLAM else .72)
 		fx.around_hero=true
-		if v.y<= -SLAM:_chaos_landing(street)
+		if invisible:
+			if speed and v.y< -21.:magic.impact(body.position,8.*weight,26.,1.3)
+		elif v.y<= -SLAM:_chaos_landing(street)
 		elif v.y< -21.:
 			if street:magic.impact(body.position,6.*weight,15.,1.1)
 			else:fx.blast(body.position,6.*weight,fx.CRIMSON,1.1)
@@ -1244,6 +1314,7 @@ func _wobble(dt:float,b:Basis)->Vector3:
 
 func camera_tick(dt:float,snap=false):
 	glide.view=[]
+	if invisible and sue.film(camera):return
 	for scene in [magic.blast,wanted.boss]:
 		if !scene.filming():continue
 		lens.dof_blur_far_enabled=false
@@ -1268,6 +1339,9 @@ func camera_tick(dt:float,snap=false):
 	var dest_fov=minf(108.,view_angle+clampf(speed*.33,0.,18.)+13.*magic.rush.heat-(7. if magic.charging else 0.))
 	var dist=2.6+minf(speed,60.)*.038
 	if cinematic_view:dist+=2.7
+	if invisible and sue.aiming_house():
+		dist=6.5
+		dest_fov=maxf(79.,view_angle)
 	dist*=1.-.3*clampf(room_lamp.light_energy,0.,1.) # rooms are small: stay close
 	if caught:
 		var monster=wanted.boss
@@ -1410,13 +1484,14 @@ func _update(delta):
 		get_tree().remove_meta("resume")
 		doom_selected=get_tree().get_meta("doom_selected",false)
 		get_tree().remove_meta("doom_selected")
+		patrol_only=get_tree().get_meta("patrol",false)
 		new_game(battle)
 	var real_dt=minf(delta,.05)
 	seconds+=real_dt
 	if page=="play" and life==0. and tumble<0. and downed<=0.:switch_page("game_over")
 	if page!="play":
 		fx.blind=false
-		if page in ["title","boss_select","changelog"]:
+		if page in ["title","characters","costumes","boss_select","changelog"]:
 			title_stage.tick(self,real_dt)
 		elif preview:
 			fx.start(real_dt)
@@ -1427,7 +1502,7 @@ func _update(delta):
 			verge.tick(camera.global_position,body.position)
 			mirror.tick(camera)
 			pop.draw(camera)
-			fx.hands(hero,real_dt,.22,false,0.,false,false)
+			if hero.outfit.index<9:fx.hands(hero,real_dt,.22,false,0.,false,false)
 			var p=hero.to_global(Vector3.UP*1.06)
 			for i in 2:
 				var ang=seconds*.61+PI*i
@@ -1439,6 +1514,7 @@ func _update(delta):
 		return
 	var tick_start=Time.get_ticks_usec()
 	var dt=real_dt*(.11 if wheel else (magic.blast.pace() if magic.blast.busy() else wanted.boss.pace() if wanted.boss.busy() else ((magic.awakening.pace() if magic.awakening.on else .36) if magic.cinema>0 else 1.)))
+	if invisible and sue.aiming_house():dt*=.12
 	if freeze>0.:
 		freeze-=real_dt
 		dt*=.08
@@ -1459,7 +1535,7 @@ func _update(delta):
 	if life>0. and life<100.:
 		var rate:=REGEN_REST if safe< -4. else REGEN_FIGHT
 		if magic.awake>0.:rate+=REGEN_AWAKENING_BONUS
-		life=minf(100.,life+dt*rate)
+		life=minf(100.,life+dt*rate*(.75 if invisible else 1.))
 	# Several updates behind one picture make a slow frame slower still. The crowd and the rubble then move
 	# once a picture, by all the time that passed, and effects are only drawn for the update that will be seen.
 	var late:bool=frame_watch.strain>1
@@ -1489,15 +1565,18 @@ func _update(delta):
 	if wheel_button_lock and !Input.is_action_pressed("pc_ascend") and !Input.is_action_pressed("pc_descend"):wheel_button_lock=false
 	room_light(real_dt)
 	minimap.tick(real_dt,city,body.position.y,body.velocity.length())
-	if !wheel and !magic.host and !reeling() and !staged() and !spam_off and !Loading.up and Input.is_action_pressed("pc_cast") and !magic.charging:magic.activate(0)
+	if !invisible and !wheel and !magic.host and !reeling() and !staged() and !spam_off and !Loading.up and Input.is_action_pressed("pc_cast") and !magic.charging:magic.activate(0)
 	if magic.charging and !Input.is_action_pressed("pc_"+magic.hold_action) and !testing:magic.release()
 	var t_magic=Time.get_ticks_usec()
-	if life>0.:magic.step(dt,real_dt)
+	if life>0.:
+		if invisible:sue.step(dt,real_dt)
+		else:magic.step(dt,real_dt)
 	else:magic.rush.tick(dt)
 	var t_hero=Time.get_ticks_usec()
 	var act=wanted.boss.hero_cast() if wanted.boss.beaming() else [magic.cast,magic.phase]
 	hero.animate(dt,hero.global_basis.orthonormalized().transposed()*body.velocity,flying,body.is_on_floor(),gaze_pitch,act[0],act[1],magic.charging,magic.guardian,magic.awake>0.,_dive_clearance())
-	if hero.visible and (!wanted.doom or !wanted.doom.locked or magic.cast==0):
+	if invisible and life>0.:sue.effects()
+	elif hero.visible and (!wanted.doom or !wanted.doom.locked or magic.cast==0):
 		fx.hands(hero,dt,magic.charge+(.56 if magic.cast>=0 else 0.),flying,body.velocity.length(),magic.awake>0.,magic.guardian)
 	if dash_time>0.:
 		for i in 5:fx.mote(dash_from.lerp(dash_to,randf()),Vector3.UP*randf_range(.25,1.3),.47,.46)

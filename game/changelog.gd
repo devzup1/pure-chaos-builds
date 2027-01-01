@@ -1,6 +1,24 @@
 extends RefCounted
 ## Each ## line is a section heading. Keep this wording in sync with the launcher guide.
 const NOTES={
+	"2.14.0": [
+		"## Play as Sue Storm",
+		"Choose Invisible Woman in Sandbox or pick Law enforcement only in Combat. Sue launches with seven costumes and 12 abilities across six schools. Hulk and Doctor Doom remain exclusive to Wanda for now.",
+		"Go invisible for up to 10 seconds on a full meter. You need at least 25% energy to disappear. Use Ghost Trail to leave a decoy behind.",
+		"Charge a volley of up to 10 force spikes in two seconds. Release early for a quick shot or hold for the full barrage.",
+		"Turn a building into a projectile. Get within 55 meters of an intact, medium-sized building, use Building Lift, then aim and throw. The building you throw disappears on impact. Buildings it knocks down leave their usual rubble.",
+		"## Combat and balance",
+		"Wanda’s Chaos Storm can now target Hulk and Doctor Doom, dealing light damage and knocking them back.",
+		"Repulsion (E) deals moderate damage to bosses and pushes them farther. It now has a five-second cooldown. Boss resistance reduces damage and knockback from both powers.",
+		"Sue’s primary bolts appear 15% larger and her charged spikes appear 20% larger. Their hitboxes stay the same.",
+		"## Battle HUD and sound",
+		"Sue gets an animated force-field health bar, lens-shaped power indicators and a redesigned spell selector. Wanda gets her own animated Fractured Reality HUD.",
+		"Sue’s powers have their own sound effects, including a short, crisp snap for primary fire. Wanda’s charged blast has a new charge-up sound.",
+		"Settings → Sound → Master volume adjusts the whole game while keeping your individual audio levels intact.",
+		"## Performance and fixes",
+		"More shaders and effects load during the loading screen to reduce hitches when you first turn invisible or use powers.",
+		"Reduced flashing white dots during combat and corrected the title and version display."
+	],
 	"2.13.6": [
 		"## Easier to catch up",
 		"Missed a few updates? Open Changelog in the launcher or on the title screen to see what changed in each version.",

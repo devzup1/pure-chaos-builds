@@ -1,15 +1,19 @@
 extends Node
 ## Only the real player camera is a listener. Beds are stereo, world cues are mono.
 const BANK=preload("res://sound_bank.gd").CUES
-const BEDS=["street","night","room","shore","wind","rain","pour","coil","aura","gravity","score"]
+const BEDS=["street","night","room","shore","wind","rain","pour","coil","aura","gravity","score",
+	"sue_focus","sue_field","sue_glide","sue_cloak","wanda_charge"]
 const DISTRICT=["car_pass","siren","horn","skid","passerby"]
-const LIGHT=["step","indoor","wanda_step","wanda_indoor","cloth","debris","metal","wood","splash","fizzle","glass"]
-const HEAVY=["siphon","surge","lance","ruin","evocation","blast","collapse","awaken","thunder","thunderclap","far_thunder","vortex","storm","repulse","charged","rumble"]
-const GAPS={evocation=4.7,bolt=.058,hit=.064,blast=.122,glass=.12,creak=.72,collapse=.66,thunder=1.3,
+const LIGHT=["step","indoor","wanda_step","wanda_indoor","cloth","debris","metal","wood","splash","fizzle","glass",
+	"sue_step","sue_indoor","sue_empty","sue_swing","sue_charge","sue_coast"]
+const HEAVY=["siphon","surge","lance","ruin","evocation","blast","collapse","awaken","thunder","thunderclap","far_thunder","vortex","storm","repulse","charged","rumble",
+	"sue_push","sue_finisher","sue_break","sue_building","sue_hurl","sue_ruin","sue_fracture","sue_crash","sue_thud"]
+const GAPS={sue_contact=.066,sue_slam=.074,sue_fracture=.09,sue_shield=.11,sue_step=.105,sue_indoor=.105,
+	sue_tick=.048,sue_boost=.38,sue_empty=.2,sue_crash=.15,sue_ruin=.32,evocation=4.7,bolt=.058,hit=.064,blast=.122,glass=.12,creak=.72,collapse=.66,thunder=1.3,
 	strike=.18,masonry=.14,debris=.3,siren=5.,skid=2.,horn=4.,shot=.075,cloth=.23,
 	ui_tick=.048,ui_back=.08,whoosh=.38,car_pass=2.1,rumble=.55,crash=.17,step=.105,indoor=.105,wanda_step=.105,wanda_indoor=.105,passerby=.11,
 	swing=.082,punch=.085,grapple=.135}
-const CAP={blast=3,collapse=2,thunder=1,bolt=4,hit=3,glass=2,strike=3,masonry=3,shot=3,debris=2,
+const CAP={sue_spike=3,sue_shield=2,sue_slam=3,sue_contact=3,sue_crash=2,sue_fracture=2,blast=3,collapse=2,thunder=1,bolt=4,hit=3,glass=2,strike=3,masonry=3,shot=3,debris=2,
 	swing=2,punch=2,grapple=2}
 const LEVEL={bolt=.77,shot=.82,hit=.76,shield_hit=.76,blast=1.19,collapse=1.06,
 	strike=.91,storm=.93,awaken=1.06,rumble=.85,glass=.72,metal=.72,wood=.74,creak=.73,
@@ -24,6 +28,10 @@ const FALL_VOICES:=3
 const DROP:=11.31
 const LEAD:=1.3
 const OFF=-80.
+var master_volume:=1.:
+	set(value):
+		master_volume=clampf(value,0.,1.)
+		if buses.has("Master"):_fader("Master",master_volume)
 var volume=.8
 var ambient=.62
 var music=.52
@@ -61,6 +69,8 @@ func _bus(label:String,send:String="Master"):
 	return idx
 
 func _route():
+	buses["Master"]=AudioServer.get_bus_index("Master")
+	_fader("Master",master_volume)
 	var world=_bus("Chaos world")
 	_bus("Chaos roar") # past the compressor, which would press a loud roar back into the noise
 	_bus("Chaos UI")
@@ -400,6 +410,23 @@ func _crumbling(g,paused:bool,pace:float):
 		player.volume_db=_db(.92*gain*level)
 		if !player.playing:player.play()
 
+# Only the sustained part of a field loops. Every release, pause or hero swap fades it out.
+func _sue_layers(g,air:float,dt:float):
+	var sue=g.sue
+	var live:bool=g.invisible and g.page=="play" and !g.Loading.up and g.life>0.
+	var charge:float=clampf(sue.windup*.5,0.,1.)
+	var focus:=0.
+	var shield:=0.
+	if live:
+		if sue.windup>=0.:focus=.14+.23*charge
+		elif g.magic.grab or !sue.orbit.is_empty():focus=.14
+		if sue.lifting():shield=.26
+		elif sue.active("deflect") or sue.active("lock"):shield=.13
+	_bed("sue_focus",focus,.88+charge*.58,dt,17.)
+	_bed("sue_field",shield,.87 if sue.lifting() else 1.14,dt,9.)
+	_bed("sue_glide",.042+.103*air if live and g.flying else 0.,.74+.43*air,dt,8.)
+	_bed("sue_cloak",.115*sue.cloak if live else 0.,.95,dt,12.)
+
 func tick(g,dt:float,pace:=1.):
 	clock+=dt
 	_elapsed+=dt
@@ -435,13 +462,13 @@ func tick(g,dt:float,pace:=1.):
 	var shield=maxf(.24 if m.guardian else 0.,.3 if m.awake>0 else 0.)
 	var gravity=.36 if m.vortex>0. else (.21 if m.warp>0. or m.host else (.16 if m.storm>0. else 0.))
 	if m.vortex>0.:gravity*=_gain(here.distance_to(m.hole),31.)
-	if m.grab:gravity=maxf(gravity,.14+.07*power)
+	if m.grab and !g.invisible:gravity=maxf(gravity,.14+.07*power)
 	var boost=g.flying and speed>32. and !paused
-	if boost and !windup:cue("whoosh",here,.76,.8)
+	if boost and !windup:cue("sue_boost" if g.invisible else "whoosh",here,.76,.8)
 	if speed<22. or !g.flying or paused:windup=false
 	elif boost:windup=true
 	var weak=g.combat and g.life<26. and !paused
-	if weak and !_last_health:cue("pulse",here,.55,.63)
+	if weak and !_last_health:cue("sue_weak" if g.invisible else "pulse",here,.55,.63)
 	_last_health=weak
 	_bed("street",street_level*(.31-.22*night),1.,dt)
 	_bed("night",night*street_level*.31,1.,dt)
@@ -452,8 +479,11 @@ func tick(g,dt:float,pace:=1.):
 	rain_filter.cutoff_hz=lerpf(19500.,850.,maxf(sunk,sqrt(indoor)))
 	_bed("rain",falling*1.25*smoothstep(0.,.6,g.sky_works.rain),1.,dt,1.5)
 	_bed("pour",falling*1.2*smoothstep(.62,1.,g.sky_works.rain),1.,dt,1.5)
-	var windup_gain:float=m.SHOT_WINDUP_GAIN if m.cast==1 else 1.
-	_bed("coil",active*(.18+.49*power)*windup_gain if m.charging else 0.,.65+.82*power,dt,12.)
+	# Keep the old coil for telekinesis. The charged shot ramps with its actual progress.
+	var charging_shot:bool=m.charging and m.cast==1 and !g.invisible and !paused
+	_bed("wanda_charge",(.26+.52*power)*m.SHOT_WINDUP_GAIN if charging_shot else 0.,.74+.61*power,dt,13. if charging_shot else 44.)
+	_bed("coil",active*(.18+.49*power) if m.charging and m.cast!=1 and !g.invisible else 0.,.65+.82*power,dt,12.)
+	_sue_layers(g,air,dt)
 	_bed("aura",active*maxf(shield,.17 if m.field>0. else 0.),.8 if m.guardian else 1.13,dt)
 	_bed("gravity",active*gravity,.82 if m.host else 1.,dt,4.)
 	# The two music beds are mutually exclusive. Narration and screams

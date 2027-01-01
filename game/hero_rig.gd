@@ -23,6 +23,12 @@ var yaw_drag=0.
 var rests=[]
 var facial=[]
 var eye_pairs=[]
+## A fierce face, for those with a full face rig. Millimetres outward, up and forward; then degrees of roll.
+const FIERCE:={brow=[-4.,-8.,2.5,-15.],brow_02=[-2.5,-4.5,1.,-13.],brow_03=[0.,2.5,0.,-8.],center_brow=[0.,-7.,2.,0.],
+	eye_blink=[0.,-1.7,0.,-7.],eye_lower=[0.,2.,0.,0.],upper_cheek=[0.,2.6,1.2,0.],cheek=[1.6,1.6,1.,0.],nose=[1.8,2.4,0.,0.],
+	lip_upper_side=[.4,-.3,-.5,0.],upper_lip=[0.,-.5,-.6,0.],lip_corner=[1.4,-1.8,-.8,0.],lip_lower_corner=[1.4,-1.8,-.8,0.],
+	lip_lower_side=[.4,.3,-.4,0.],lower_lip=[0.,.7,-.5,0.]}
+var fierce=[]
 var orient=Transform3D.IDENTITY
 var thigh_pitch=[0.,0.]
 var thigh_roll=[0.,0.]
@@ -91,6 +97,10 @@ func fit(driver:Node3D,which:int)->bool:
 		data.clench=(pos[data.pinky_01]-pos[data.index_01]).normalized() * (1. if suffix=="_l" else -1.)
 		data.middle=(pos[data.middle_01]-pos[data.hand]).normalized()
 		data.normal=data.clench.cross(data.middle).normalized()
+		var facing:Vector3=data.normal
+		data.palm=Basis(data.middle,facing,(data.middle as Vector3).cross(facing)).get_rotation_quaternion()
+		data.fore=(pos[data.hand]-pos[data.lowerarm]).normalized()
+		data.twist=[bones.get("lowerarm_twist_01"+suffix,-1),bones.get("lowerarm_twist_02"+suffix,-1),bones.get("lowerarm_twist_03"+suffix,-1)]
 		data.fingers=[]
 		for digit in ["index","middle","ring","pinky","thumb"]:
 			var phalanx=[]
@@ -141,6 +151,7 @@ func _prepare_materials():
 				elif eyes:kind=4
 				elif n.ends_with("gem"):kind=5
 				shader.set_shader_parameter("kind",kind)
+				shader.set_shader_parameter("polar",index>=9)
 				shader.set_shader_parameter("pigment",mat.albedo_texture)
 				shader.set_shader_parameter("fabric_tint",mat.albedo_color)
 				shader.set_shader_parameter("dedicated_iris",eyes and n.ends_with("eyes_01") and index!=7)
@@ -206,6 +217,13 @@ func _setup_chains():
 			facial.append([i,-.002])
 		elif "eyeliduppera_" in n:facial.append([i,.006])
 		elif "eyelidlowera_" in n:facial.append([i,-.002])
+		if index>=9:
+			var part:String=n.substr(0,n.rfind("_"))
+			var side:=-1. if part.begins_with("l_") else (1. if part.begins_with("r_") else 0.)
+			if side!=0.:part=part.substr(2)
+			if FIERCE.has(part) and !(part=="nose" and side==0.):
+				var f:Array=FIERCE[part]
+				fierce.append([i,Vector3(f[0]*side,f[1],-f[2])*.001,Quaternion(Vector3.FORWARD,deg_to_rad(f[3]*side))])
 		if n.begins_with("l_eye_ball_") or n.begins_with("r_eye_ball_") or "facial_l_eye_" in n or "facial_r_eye_" in n:eye_pairs.append(i)
 
 ## Godot 4.7.2 misplaces a hair collider once its wearer is both turned and away from the world's
@@ -316,7 +334,7 @@ func _arm(d,i:int,pose:Dictionary,chest:Quaternion,mocap:float):
 	var a=d.arms[i]
 	var at:int=Motion.ARM[i]
 	# an aiming arm holds its line while the chest rocks with the stride
-	var frame:Quaternion=chest.slerp(Quaternion.IDENTITY,d.aimed) if i==1 else chest
+	var frame:Quaternion=chest.slerp(Quaternion.IDENTITY,d.aimed if i==1 and d.steady==0. else d.steady)
 	var upper:Quaternion=(frame*a[0].quaternion).slerp(d.motion.q[at+1],mocap)
 	var lower:Quaternion=(frame*a[0].quaternion*a[1].quaternion).slerp(d.motion.q[at+2],mocap)
 	var hand:Quaternion=(frame*a[0].quaternion*a[1].quaternion*a[2].quaternion).slerp(d.motion.q[at+3],mocap)
@@ -325,10 +343,23 @@ func _arm(d,i:int,pose:Dictionary,chest:Quaternion,mocap:float):
 	upper*=pose.upper_game
 	lower*=pose.lower_game
 	hand*=pose.lower_game
+	var roll:=Quaternion.IDENTITY
+	if d.palm_w[i]>.001:
+		# The hand faces where the move wants it. Half of that turn belongs to the forearm, or the wrist would wring.
+		hand=hand.slerp(frame*d.palm[i]*pose.palm.inverse(),d.palm_w[i])
+		var bend:Quaternion=lower.inverse()*hand
+		if bend.w<0.:bend=-bend
+		var along:Vector3=pose.fore*Vector3(bend.x,bend.y,bend.z).dot(pose.fore)
+		roll=Quaternion(along.x,along.y,along.z,bend.w).normalized()
+		lower*=Quaternion.IDENTITY.slerp(roll,.35)
+		roll=Quaternion.IDENTITY.slerp(roll,.65)
 	_spin(pose.clavicle,chest.inverse()*clavicle)
 	_spin(pose.upperarm,clavicle.inverse()*upper)
 	_spin(pose.lowerarm,upper.inverse()*lower)
 	_spin(pose.hand,lower.inverse()*hand)
+	if index>=9:
+		for k in 3: # from the wrist up to the elbow
+			if pose.twist[k]>=0:_spin(pose.twist[k],Quaternion.IDENTITY.slerp(roll,[.8,.5,.2][k]))
 	var curl=a[3].quaternion.get_angle()
 	var open:float=d.reach[i]
 	for k in 5:
@@ -337,10 +368,19 @@ func _arm(d,i:int,pose:Dictionary,chest:Quaternion,mocap:float):
 		var amt=curl*[.62,.98,1.16,.84,1.][k]+(.035+.085*open)*sin(d.clock_s*(2.3+3.4*open)-.85*k+side)
 		var offset=(k-1.5)*.075*(1.+.7*open)
 		var spread=Quaternion(pose.normal,offset*side)
+		if k==4 and index>=9 and curl>.4:
+			for link in 3:_spin(finger[link],Quaternion(pose.thumb,curl*[.31,.59,.70][link]))
+			continue
 		if k==4:
 			_spin(finger[0],Quaternion(pose.middle,-.19*side*(1.-amt)))
 			_spin(finger[1],Quaternion(pose.normal,.22*side*amt))
 			_spin(finger[2],Quaternion.IDENTITY)
+			continue
+		if index>=9: # her fists close all the way
+			var shut:=lerpf(amt,curl,smoothstep(.5,1.,curl))
+			_spin(finger[0],Quaternion.IDENTITY.slerp(spread,1.-curl*.8)*Quaternion(pose.clench,1.25*shut))
+			_spin(finger[1],Quaternion(pose.clench,1.6*shut))
+			_spin(finger[2],Quaternion(pose.clench,1.05*shut))
 			continue
 		_spin(finger[0],spread*Quaternion(pose.clench,.4*amt))
 		_spin(finger[1],Quaternion(pose.clench,.6*amt))
@@ -480,8 +520,13 @@ func _secondary(d,dt:float,velocity:Vector3):
 	var blink=smoothstep(.0,.068,span)*(1.-smoothstep(.069,.192,span))
 	for pair in facial:
 		_move(pair[0],Vector3.DOWN*blink*pair[1])
+	if d.glare>0.:
+		for f in fierce:
+			var shut:float=blink if "_eye_" in sk.get_bone_name(f[0]) else 0. # a blink still closes the eyes, no further
+			_move(f[0],f[1]*d.glare*(1.-shut)+Vector3.DOWN*shut*(.007 if f[1].y<0. else -.002))
+			_spin(f[0],Quaternion.IDENTITY.slerp(f[2],d.glare*(1.-shut)))
 	for eye in eye_pairs:
-		_spin(eye,Quaternion.from_euler(Vector3(-.116+.018*sin(time*2),.026*cos(time*1.4),0.)))
+		_spin(eye,Quaternion.from_euler(d.glimpse+Vector3(-.116+.018*sin(time*2),.026*cos(time*1.4),0.)*(.3 if d.watch.is_finite() else 1.)))
 
 func _action(d)->Vector3:
 	var m=d.motion

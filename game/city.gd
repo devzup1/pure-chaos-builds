@@ -210,6 +210,7 @@ const LIVE_OUT := 38.0 # beyond that, before it is cleared again
 
 # One nearby contact of each kind wins a physics step, even for a block-wide hit.
 var audio
+const STURDY := 1.9 # how much more of a beating a building takes: about two more solid hits for most
 const SOUND_GAPS := {collapse=.32,creak=.47,glass=.12,debris=.28,masonry=.14,crash=.17,blast=.1,
 	metal=.18,wood=.18,cloth=.24,splash=.42,car_pass=1.6,horn=9.,skid=3.8}
 var _sound_clock := 0.
@@ -1934,7 +1935,7 @@ func _fracture(pos:Vector3,radius:float,force:float,flight:bool,spread_rooms:=fa
 		# One pass can punch through dozens of slabs. A concentrated hole
 		# costs less structural integrity than an explosion of equal force.
 		g.strength += force*maximum*(.08 if flight else 1.)
-		if g.strength > 53.+g.bounds.size.y*.65+minf(g.rect.size.x,g.rect.size.y)*.47:
+		if g.strength > STURDY*(53.+g.bounds.size.y*.65+minf(g.rect.size.x,g.rect.size.y)*.47):
 			_collapse(g,pos,force)
 			continue
 		var bits := 0

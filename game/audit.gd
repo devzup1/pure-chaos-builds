@@ -18,6 +18,10 @@ func run(main):
 	headless=DisplayServer.get_name()=="headless"
 	var args=OS.get_cmdline_user_args()
 	bench="--bench" in args
+	if bench and "--load-times" in args:
+		set_process(false)
+		_time_load(args)
+		return
 	skin_mode="--skin-check" in args
 	save_root=OS.get_user_data_dir()
 	if OS.has_feature("editor"):
@@ -192,3 +196,24 @@ func benchmark():
 		_picture_mode()
 		print("BENCH END")
 		g.shutdown()
+
+# Measure a normal launch without skipping the portrait or changing the frame cap.
+func _time_load(args):
+	print("PROFILE ",OS.get_user_data_dir()," ",get_viewport().get_texture().get_size()," quality ",g.quality)
+	await RenderingServer.frame_post_draw
+	print("TITLE_MS ",Time.get_ticks_msec()," pipelines ",g.Loading._shaders())
+	for page in ["characters","costumes","boss_select"]:
+		if page=="boss_select" and g.invisible:break
+		if page=="costumes":g.choose_hero("--sue" in args)
+		g.switch_page(page)
+		for i in 12:await RenderingServer.frame_post_draw
+	g.doom_selected="--doom" in args
+	g.Loading.portraits=["wanda"]
+	var start:=Time.get_ticks_msec()
+	g.Loading.travel(g,g.new_game.bind(true))
+	while g.Loading.up:await RenderingServer.frame_post_draw
+	var prepared:int=g.Loading._shaders()
+	print("LOAD_MS ",Time.get_ticks_msec()-start," pipelines ",prepared)
+	for i in 60:await RenderingServer.frame_post_draw
+	print("LOAD END idle pipelines ",g.Loading._shaders()-prepared)
+	g.shutdown()

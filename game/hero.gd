@@ -23,6 +23,7 @@ const LEAD={hips=.05,torso=.025,off=-.03}
 # Finisher is an animation only. Both wrists spiral inward before the
 # recoil and extension. The hips lead the release and settle last.
 const FINISHER:=13
+const Force:=preload("res://sue_moves.gd") # the Invisible Woman's own
 const CASTS={
 	FINISHER:[[0.,"s",Vector3(.29,-.29,-.19),Vector3(-.36,-.3,-.11),Vector3(.02,-.1,.05),O],
 		[.14,"s",Vector3(.43,.16,-.19),Vector3(-.33,-.22,-.27),Vector3(.15,-.31,.06),Vector3(.035,-.03,.04)],
@@ -152,6 +153,11 @@ var reach:=[0.,0.]      # how far each arm has been taken over by a cast
 var twist:=O            # torso, on top of everything
 var hips:=O             # weight shift
 var gaze:=Quaternion.IDENTITY
+var watch:=Vector3.INF # a point she keeps her eyes on, for pictures
+var swing:=Vector3.ZERO   # her whole body thrown behind a blow in the air
+var _swing_v:=Vector3.ZERO
+var glare:=0. # 0: a calm face, 1: a fierce one
+var glimpse:=Vector3.ZERO # what is left for the eyes once the head has turned
 var lean:=Quaternion.IDENTITY
 var _brace:=0.
 var _shot:=9.           # seconds since the last bolt
@@ -184,6 +190,13 @@ var _lean:=Vector2.ZERO
 var _lean_v:=Vector2.ZERO
 var _cast_was:=-1
 var _phase_was:=0.
+var palm:=[Quaternion.IDENTITY,Quaternion.IDENTITY] # her hands, left and right: see sue_moves.gd
+var palm_w:=[0.,0.]     # how far they have been taken over
+var steady:=0.          # 1: the arms hold their line whatever the chest does under them
+var strain:=0.          # how hard she is working, 0 to 1: the hands shake with it
+var still_cast:=0.      # a cast that has just ended still fades out of the pose
+var _act:=[]            # the move being played, and how far it is
+var _step:=[O,O]        # what it adds to each foot, left and right
 var _flow:=[O,O]        # how far each hand trails behind its own arm
 
 # Title stance. Keep the boots on separate marks, breathe through the
@@ -320,6 +333,9 @@ func _pose_legs(dt:float,wide:float):
 		var flight:=hover.lerp(fast,soar).lerp(tuck,brake).lerp(Vector3(.05*s,-.865,.10+.05*s),asc)
 		flight=flight.lerp(Vector3(.028*s,-.866,.032+.033*s),dive)+trail*(1.3 if s<0 else .95)*(1.-dive)*(1.-.7*soar)
 		flight+=Vector3(0.,.42,-.2)*_squat*(1.-dive)
+		flight+=_step[i]*.9*(1.-soar)
+		flight+=Vector3(-_swing_v.y*.014,absf(_swing_v.y)*.006,-_swing_v.x*.015+s*swing.y*.12).limit_length(.16) # the legs trail a little
+		ground+=upright*_step[i]*wide
 		var goal:=ground.lerp(flight,lift)
 		_reach(legs[i][0],legs[i][1],goal,Vector3(.16*s,0,-1),.445,.425,dt,lerpf(34.,18.,lift))
 		var flat:Quaternion=(upright*Basis.from_euler(Vector3(-2.2*drive if s>0 else 0.,-s*(.16+.3*wide),0))).get_rotation_quaternion()
@@ -327,7 +343,136 @@ func _pose_legs(dt:float,wide:float):
 		var bent:Quaternion=(legs[i][0].quaternion*legs[i][1].quaternion).inverse()
 		legs[i][2].quaternion=_sweep(legs[i][2].quaternion,(bent*flat).slerp(pointed,lift),dt,30.)
 
+func moves(id:int)->bool:return CASTS.has(id) or (outfit.index>=9 and Force.CASTS.has(id))
+
+## A knock back through the arm that is pointing, for one shot out of many.
+func recoil(force:float):
+	_wrist_v[1]+=Vector3(0.,2.1,5.2)*force
+	_twist_v+=Vector3(1.6,-2.2,0.)*force
+	_hips_v+=Vector3(0.,-.1,.7)*force
+
+## The Invisible Woman. Her arms are aimed from her body, not from her turning chest, and every move has hands, feet and
+## an elbow of its own. What a move leaves behind fades out of the pose; it is never dropped.
+func _pose_force(id:int,t:float,aim_pitch:float,dt:float):
+	var on:=Force.CASTS.has(id)
+	if on:_act=[id,t]
+	still_cast=move_toward(still_cast,1. if on else 0.,dt*(13. if on else 3.9))
+	var w:=smoothstep(0.,1.,still_cast)
+	steady=w
+	strain=move_toward(strain,0.,dt*3.)
+	var goal_twist:=Vector3(0.,.2*bank*(1.-dive),0.)
+	var goal_hips:=O
+	var now:=[]
+	var feet:=[O,O]
+	if w>0. and _act:
+		now=Force.at(_act[0],_act[1],Curves)
+		# the hips run ahead of the hands, the chest a little less
+		goal_twist+=Force.at(_act[0],minf(1.,_act[1]+LEAD.torso),Curves)[2]*w
+		goal_hips=Force.at(_act[0],minf(1.,_act[1]+LEAD.hips),Curves)[3]*w
+		feet=[now[5]*w,now[4]*w]
+	else:_act=[]
+	var held:bool=on and id in Force.HELD
+	var goal_swing:=O
+	if on and id in Force.BLOWS:
+		var ahead:Vector3=Force.at(id,minf(1.,t+LEAD.hips*1.6),Curves)[2]
+		goal_swing=ahead*Vector3(.5,.7,1.5)*lift*w
+		goal_twist*=1.-.55*lift # all of her turns, so her waist does not have to
+	var thrown:=_springy(swing,_swing_v,goal_swing,dt,24. if on else 11.,.8)
+	swing=thrown[0]
+	_swing_v=thrown[1]
+	var hover_w:=lift*(1.-soar)
+	for i in 2:
+		var s:=2*i-1
+		# Hovering she leans on the air under her palms, one a little lower than the other, changing places.
+		var lead:=.5+.5*sin(clock_s*.9+1.57*s)
+		var target:=Vector3(.35*s,-.365-.05*lead,-.13-.1*lead)+Vector3(.014*s*sin(clock_s*1.3+s),.018*sin(clock_s*2.1+1.2*s),.016*cos(clock_s*1.1+s))
+		var shape:="press"
+		var next:="press"
+		var mix_:=0.
+		# Flying fast they stream out behind her and push. Turning, the inner hand steers.
+		var fast:=Vector3((.265+.05*maxf(0.,bank*s))*s,-.475+.014*sin(clock_s*8.+s*1.7),.21-.07*bank*s)
+		target=target.lerp(fast,soar).lerp(Vector3(.4*s,.07,-.36),brake).lerp(Vector3(.24*s,-.5,.04),asc)
+		target=target.lerp(Vector3(.16*s,-.53+.009*sin(clock_s*6.+s),.16+.017*s),dive)
+		target=target.lerp(Vector3(.47*s,-.03+.04*sin(clock_s*1.5+s),-.08),sink*(1.-soar*.6))
+		next="thrust"
+		mix_=maxf(soar,dive)
+		if brake>.3 and soar<.5:
+			next="palm"
+			mix_=brake
+		var goal:Quaternion=Force.turn(shape,s).slerp(Force.turn(next,s),mix_)
+		var a:Array=Force.HANDS[shape]
+		var b:Array=Force.HANDS[next]
+		var curl:float=lerpf(a[2],b[2],mix_)
+		var fan:float=lerpf(a[3],b[3],mix_)
+		var pole:Vector3=a[4].lerp(b[4],mix_)*Vector3(s,1.,1.)
+		var hold:=0.
+		var rate:=19.
+		if explode>.01:hold=explode*.3*(1.-run)*(1.-soar)
+		if slam>0.:
+			# one fist on the ground, the other arm swept up behind her
+			var down:=smoothstep(0.,.45,slam)
+			var upright:=(root.basis*chest.basis).inverse()
+			target=target.lerp(upright*(Vector3(.05,-.585,-.1) if s>0 else Vector3(-.42,.16,.3)),down)
+			hold=down
+			curl=lerpf(curl,1. if s>0 else .05,down)
+			rate=40.
+		if now:
+			# the hand that is not striking comes a little later
+			var late:Array=Force.at(_act[0],maxf(0.,_act[1]+LEAD.off*.6),Curves) if s<0 and _act[0]!=Force.BOLT_L else now
+			var wrist:Vector3=late[1-i]
+			if held:
+				var k:=smoothstep(.5,1.,t)
+				wrist+=Vector3(.02*s*sin(clock_s*1.9+s),.026*sin(clock_s*2.5+.8*s),.016*cos(clock_s*2.2+s))*k
+			wrist+=Vector3(sin(clock_s*43.+s),sin(clock_s*37.),cos(clock_s*31.+s))*.011*strain
+			var tilt:=clampf(aim_pitch,-1.25,1.25)
+			if _act[0] in [Force.CHARGE,Force.LIFT,Force.CALL,Force.VEIL]:tilt*=.12
+			if _act[0]==Force.GRIP and s<0:tilt=0. # the hand at her temple stays there
+			target=target.lerp(wrist.rotated(RIGHT,tilt),w)
+			var h:Array=late[7-i]
+			var struck:Quaternion=Force.turn(h[0],s).slerp(Force.turn(h[1],s),h[2])
+			goal=goal.slerp(Quaternion(RIGHT,tilt)*struck,w)
+			a=Force.HANDS[h[0]]
+			b=Force.HANDS[h[1]]
+			curl=lerpf(curl,lerpf(a[2],b[2],h[2]),w)
+			fan=lerpf(fan,lerpf(a[3],b[3],h[2]),w)
+			pole=pole.lerp(a[4].lerp(b[4],h[2])*Vector3(s,1.,1.),w)
+			hold=maxf(hold,w)
+			rate=lerpf(rate,56.,w if on else w*.4)
+		reach[i]=lerpf(reach[i],hold,1.-exp(-dt*(44. if hold>reach[i] else 15.)))
+		target+=(trail*(1.15 if s<0 else .85)+Vector3(.12*s,-.05,.42)*_squat*lift)*(1.-reach[i])*(1.-.6*soar)
+		var behind:Vector3=target-_wrist[i] if _settled else O
+		if _settled:
+			var pull:=_springy(_wrist[i],_wrist_v[i],target,dt,rate,lerpf(.7,.62,w))
+			_wrist[i]=pull[0]
+			_wrist_v[i]=pull[1]
+		else:
+			_wrist[i]=target
+			_wrist_v[i]=O
+		_reach(arms[i][0],arms[i][1],_wrist[i],pole,.315,.278,dt,rate*1.5)
+		# The hand drags behind the arm that carries it and swings round when it stops.
+		_flow[i]=_flow[i].lerp((behind*rate*.06).limit_length(.6),1.-exp(-dt*15.))
+		var f:Vector3=goal*RIGHT
+		goal=Quaternion(f,(f-_flow[i]).normalized())*goal
+		palm[i]=palm[i].slerp(goal,1.-exp(-dt*(30. if on else 14.))).normalized() if _settled else goal
+		palm_w[i]=lerpf(palm_w[i],maxf(maxf(hover_w,soar),hold)*(1.-.6*slam),1.-exp(-dt*24.))
+		arms[i][2].quaternion=Quaternion.IDENTITY
+		arms[i][3].quaternion=_sweep(arms[i][3].quaternion,Quaternion(FWD,s*maxf(.001,curl)),dt,24.)
+		_step[i]=_step[i].lerp(feet[i],1.-exp(-dt*26.))
+	var quick:=36. if on else 15.
+	var turned:=_springy(twist,_twist_v,goal_twist,dt,quick,.6 if on else .78)
+	twist=turned[0]
+	_twist_v=turned[1]
+	var moved:=_springy(hips,_hips_v,goal_hips,dt,quick,.64 if on else .8)
+	hips=moved[0]
+	_hips_v=moved[1]
+
 func _pose_arms(id:int,t:float,charging:bool,guard:bool,aim_pitch:float,dt:float):
+	if outfit.index>=9:
+		_pose_force(id,t,aim_pitch,dt)
+		return
+	steady=0.
+	palm_w=[0.,0.]
+	_step=[O,O]
 	var keys:=_keys(id,t) if CASTS.has(id) else []
 	var goal_twist:=O
 	var goal_hips:=O
@@ -596,7 +741,7 @@ func animate(delta:float,velocity:Vector3,flying:bool,grounded:bool,aim_pitch:fl
 	run=lerpf(run,smoothstep(.3,3.,flat) if grounded and not flying else 0.,1.-exp(-dt*14.))
 	# flight: stretch out with speed, tuck and lean back when it is suddenly gone
 	var ahead:=clampf((-velocity.z+absf(velocity.y)*.4)/maxf(1.,speed),0.,1.)
-	var casting:=1. if CASTS.has(cast) else 0.
+	var casting:=maxf(1. if moves(cast) else 0.,still_cast)
 	soar=lerpf(soar,smoothstep(3.,26.,speed)*ahead*lift*(1.-casting*.75),1.-exp(-dt*9.))
 	var fast:=smoothstep(28.,42.,speed)
 	sink=lerpf(sink,smoothstep(2.5,12.,-velocity.y)*(1.-fast)*(1.-casting) if flying else 0.,1.-exp(-dt*5.))
@@ -623,7 +768,7 @@ func animate(delta:float,velocity:Vector3,flying:bool,grounded:bool,aim_pitch:fl
 	_pose_arms(cast,phase,charging,shield,aim_pitch-dive_pitch,dt)
 	# plant the feet for a cast unless on the move
 	var still:=1.-smoothstep(.4,2.,flat)
-	_brace=lerpf(_brace,(maxf(casting*(1.-smoothstep(.8,1.,phase)),aimed)) if grounded and not flying else 0.,1.-exp(-dt*(26. if casting else 12.)))
+	_brace=lerpf(_brace,(maxf(casting*(1.-smoothstep(.8,1.,phase)) if outfit.index<9 else casting,aimed)) if grounded and not flying else 0.,1.-exp(-dt*(26. if casting else 12.)))
 	var wide:=_brace*still
 	var knelt:=smoothstep(0.,.45,slam)
 	# The gameplay bank blends the standing idle into the other ground gaits.
@@ -636,6 +781,7 @@ func animate(delta:float,velocity:Vector3,flying:bool,grounded:bool,aim_pitch:fl
 	# drifting backwards she leans into it, legs trailing in front
 	var retreat:=lift*clampf(velocity.z*.022,0.,.42)*(1.-dive)
 	root.quaternion=Quaternion.from_euler(Vector3(soar*glide+retreat+.42*brake*lift+.1*asc-.9*knelt,0,lift*(bank*.75-clampf(velocity.x*.022,-.5,.5)+.07*sin(clock_s*.84)*(1.-.5*soar)))*(1.-dive))
+	if swing!=O:root.quaternion*=Quaternion.from_euler(swing)
 	if spin>0.:root.quaternion*=Quaternion(UP,_roll*TAU*_ease("s",1.-spin))
 	chest.quaternion=Quaternion.from_euler(Vector3(.05*lift-.014*bob+.12*soar,.03*sin(clock_s*.9),-.09*sin(clock_s*.84-.5)*lift*(1.-soar))*(1.-dive))
 	_pose_legs(dt,maxf(wide,2.*knelt))
@@ -661,6 +807,14 @@ func animate(delta:float,velocity:Vector3,flying:bool,grounded:bool,aim_pitch:fl
 	_weight(dt,push,cast,phase)
 	var glance:=wrapf(atan2(-sight.x,-sight.z)-rotation.y,-PI,PI)*aimed
 	var look:=Vector3(clampf(aim_pitch*.75,-.8,.85),.34*bank+clampf(glance,-1.,1.),0).lerp(Vector3(1.04,0.,0.),dive)
+	if watch.is_finite():
+		var to:Vector3=(to_local(watch)-to_local(outfit.sk.to_global(outfit.sk.get_bone_global_pose(outfit.bones.head).origin))-Vector3.UP*.07).normalized()
+		look=Vector3(asin(to.y),atan2(-to.x,-to.z),0.)
+		glimpse=look*.15
+		look*=.85
+		look.x-=.13*glare # chin down, looking up from under her brows
+		glimpse.x+=.13*glare
+		look.z=.07 # a slight tilt, so she does not stare like a statue
 	gaze=gaze.slerp(Quaternion.from_euler(look),1.-exp(-dt*16.))
 	rest_weight=0.
 	_settled=true

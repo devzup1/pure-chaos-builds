@@ -466,12 +466,16 @@ func _smoke(b,dt:float):
 
 const RELEASE_AT:=2.38
 const AIR_LIMIT:=6.
-func throw_building(b,t:float):
+func throw_building(b,t:float,player_cast:=false):
 	var size:Vector3=building.bounds.size
 	var lift:=smoothstep(.55,2.33,t)
 	var at:=origin.lerp(launch,lift)
 	if t<RELEASE_AT:
-		target=b.g.magic.mana()
+		if player_cast:
+			# Clear the neighbouring roofs before carrying the building over Sue.
+			var above:=Vector3(origin.x,launch.y,origin.z)
+			at=origin.lerp(above,smoothstep(.42,1.64,t)).lerp(launch,smoothstep(1.53,2.33,t))
+		else:target=b.g.magic.mana()
 		target.y=maxf(target.y,size.y*.28)
 	else:
 		# Continue along the arc after a dodge, until a corner hits the ground.
@@ -491,9 +495,9 @@ func throw_building(b,t:float):
 		for axis in 3:
 			if corner[axis]<0.:continue
 			var end:=a-tilt[axis]*size[axis]
-			b.fx.line(a,end,.2,GREEN,.9)
-			b.rig.crackle(a,end,1.18,b.age,18)
-	b.fx.ring(target,14.,Vector3.UP,.28,GREEN,.86,true)
+			b.fx.line(a,end,.2,b.BLUE if player_cast else GREEN,.9)
+			if !player_cast:b.rig.crackle(a,end,1.18,b.age,18)
+	b.fx.ring(target,14.,Vector3.UP,.28,b.BLUE if player_cast else GREEN,.86,!player_cast)
 	var hero:Vector3=b.g.magic.mana()
 	var near:=Geometry3D.get_closest_point_to_segment(hero,previous,at)
 	var local:=tilt.transposed()*(hero-near)
@@ -501,7 +505,7 @@ func throw_building(b,t:float):
 	var ground:=at.y<=(absf(tilt.x.y)*size.x+absf(tilt.y.y)*size.y)*.5
 	if fired:_smash(b,at,tilt,size)
 	previous=at
-	if fired and (ground or close or t>=RELEASE_AT+AIR_LIMIT):
+	if fired and (ground or (close and !player_cast) or t>=RELEASE_AT+AIR_LIMIT):
 		shell.visible=false
 		b.g.city.level_structure(building)
 		if ground:
@@ -509,6 +513,7 @@ func throw_building(b,t:float):
 			if !b.g.city.open_water(at):b.rig.pile(building,at,Vector2(size.x,size.z))
 		_landing(b,at,size)
 		b.g.city.damage(at,18.,42.)
-		if close or hero.distance_to(at)<24.:b.g.harm(38.,at,Vector3.UP*27.)
+		if player_cast:b.g.magic.impact(at,25.,62.,2.)
+		elif close or hero.distance_to(at)<24.:b.g.harm(38.,at,Vector3.UP*27.)
 		building=null
-		finish(b)
+		if !player_cast:finish(b)

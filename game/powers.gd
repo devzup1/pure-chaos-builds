@@ -36,6 +36,10 @@ var field_units=[]
 var warp=0.
 var warp_center=Vector3.ZERO
 var storm=0.
+var storm_boss_rest:=0.
+const STORM_REHIT:=1.6
+const STORM_REACH:=32.
+enum BossBlast { NORMAL, STORM, REPULSE }
 var storm_center=Vector3.ZERO
 var cloud_height=27.
 var strike=0.
@@ -67,49 +71,54 @@ var field_origin=Vector3.ZERO
 
 # Each school remembers its last variant during the session. Ordinary fire
 # always returns to bolts. Slot numbers are independent of animation IDs.
-const SCHOOLS=["Mind","Matter","Gravity","Tempest","Reality","Awakening"]
-const SPELLS=[
+var SCHOOLS=WANDA_SCHOOLS
+const WANDA_SCHOOLS=["Mind","Matter","Gravity","Tempest","Reality","Awakening"]
+var SPELLS=WANDA_SPELLS
+const WANDA_SPELLS=[
 	["possess","follow","flee","fight","massfollow","massflee","massfight"],
 	["shift","unravel","transmute","reverse"],
 	["vortex","gravity","crush"],
 	["storm","lightning","gale"],
 	["warp","rewrite","fracture","portal","luck"],
 	["awaken","twins"]]
-const TITLES={
+var TITLES=WANDA_TITLES
+const WANDA_TITLES={
 	"possess":"Possession","follow":"Follow","flee":"Flee","fight":"Fight",
 	"massfollow":"Gather","massflee":"Scatter","massfight":"Uprising",
 	"shift":"Matter shift","unravel":"Disintegration","transmute":"Transmutation","reverse":"Time reversal",
 	"vortex":"Chaos vortex","gravity":"No more gravity","crush":"Crush",
 	"storm":"Chaos storm","lightning":"Chain lightning","gale":"Gale",
 	"warp":"Distortion","rewrite":"Reality rewrite","fracture":"Scarlet eclipse",
-	"portal":"Pocket dimension","luck":"Probability shift","awaken":"Awakening","twins":"Doppelgängers"}
-const TIPS={
-	"possess":"Control a pedestrian • Detonate to blow up the area",
+	"portal":"Pocket dimension","luck":"Probability shift","awaken":"Awakening","twins":"DoppelgÃ¤ngers"}
+var TIPS=WANDA_TIPS
+const WANDA_TIPS={
+	"possess":"Control a pedestrian â€¢ Detonate to blow up the area",
 	"follow":"Make a pedestrian follow you","flee":"Drive a pedestrian away","fight":"Turn someone into an ally",
 	"massfollow":"Call the crowd to your side","massflee":"Send the crowd running","massfight":"Turn the crowd against your enemies",
-	"shift":"Dissolve or restore • Shield to rebuild the area",
+	"shift":"Dissolve or restore â€¢ Shield to rebuild the area",
 	"unravel":"Draw your target apart in scarlet threads",
 	"transmute":"Transform nearby people, cars and objects",
 	"reverse":"Rewind recent motion and destruction",
-	"vortex":"Draw objects into orbit • Add a storm to electrify",
-	"gravity":"Lift the street • Cast again to slam it down",
+	"vortex":"Draw objects into orbit â€¢ Add a storm to electrify",
+	"gravity":"Lift the street â€¢ Cast again to slam it down",
 	"crush":"Compress targets at the point of impact",
-	"storm":"Call a storm • Repel a charged vortex to launch it",
+	"storm":"Call a storm â€¢ Repel a charged vortex to launch it",
 	"lightning":"Arc through nearby targets","gale":"Sweep a path through the street",
 	"warp":"Bend the skyline and trail scarlet light in flight",
 	"rewrite":"Send a wave of change across the district",
 	"fracture":"Eclipse your target and fling nearby objects outward",
-	"portal":"Collect objects • Cast again to eject them",
+	"portal":"Collect objects â€¢ Cast again to eject them",
 	"luck":"Jam weapons and disrupt traffic",
-	"awaken":"Amplify chaos magic • Boost in flight to break through the city",
+	"awaken":"Amplify chaos magic â€¢ Boost in flight to break through the city",
 	"twins":"Summon spectral copies to fight alongside you"}
 # Seconds before a powerful spell can be cast again. Shared by Combat and Free roam, keyed by variant so swapping cannot reset a timer.
-const COOLDOWNS={"awaken":120.,"rewrite":30.,"luck":26.,"twins":24.,"storm":20.,"gravity":18.,"warp":18.,
+var COOLDOWNS=WANDA_COOLDOWNS
+const WANDA_COOLDOWNS={"awaken":120.,"rewrite":30.,"luck":26.,"twins":24.,"storm":20.,"gravity":18.,"warp":18.,
 	"reverse":15.,"vortex":14.,"fracture":14.,"portal":14.,"transmute":10.,"crush":7.,
 	"gale":6.,"lightning":4.,"massfight":8.,"massfollow":6.,"massflee":6.}
 var recharge:={}
 # These abilities recharge in both modes.
-const PUSH_REST:=1.6
+const PUSH_REST:=5.
 const HEAVY_REST:=2.4
 const BLINK_REST:=3.
 var variants=[0,0,0,0,0,0]
@@ -121,11 +130,20 @@ var weaving
 var armed=false
 var slab=false
 
+func change_hero(use_sue:bool):
+	SCHOOLS=g.sue.SCHOOLS if use_sue else WANDA_SCHOOLS
+	SPELLS=g.sue.SPELLS if use_sue else WANDA_SPELLS
+	TITLES=g.sue.TITLES if use_sue else WANDA_TITLES
+	TIPS=g.sue.TIPS if use_sue else WANDA_TIPS
+	COOLDOWNS=g.sue.COOLDOWNS if use_sue else WANDA_COOLDOWNS
+	variants.fill(0)
+
 func spell(school:int)->String:
 	return SPELLS[school][variants[school]]
 
 # Letting go of a lifted street or a full pocket finishes the first cast, so it is never blocked.
 func wait(id:String)->float:
+	if g.invisible and id=="orbit" and !g.sue.orbit.is_empty():return 0.
 	if (id=="gravity" and arts.gravity>0.) or (id=="portal" and arts.flow>0):return 0.
 	return recharge.get(id,0.)
 
@@ -134,7 +152,7 @@ func spent(id:String)->bool:return id=="awaken" and (doom_awake or awake>0.)
 
 func cycle(school:int,by:int):
 	variants[school]=posmod(variants[school]+by,SPELLS[school].size())
-	sfx.ui("ui_tick",.78,.94+.04*variants[school])
+	sfx.ui("sue_tick" if g.invisible else "ui_tick",.78,.94+.04*variants[school])
 
 func invoke(school:int):
 	if g.wanted.doom and g.wanted.doom.locked:return
@@ -142,15 +160,23 @@ func invoke(school:int):
 	var id=spell(school)
 	if spent(id):
 		if miss_rest<=0.:
-			sfx.cue("fizzle",mana(),.32,1.12)
+			sfx.cue("sue_empty" if g.invisible else "fizzle",mana(),.32,1.12)
 			miss_rest=.38
 		g.notice("%s   /   Already active"%TITLES[id],1.1)
 		return
 	if wait(id)>0.:
 		if miss_rest<=0.:
-			sfx.cue("fizzle",mana(),.32,1.12)
+			sfx.cue("sue_empty" if g.invisible else "fizzle",mana(),.32,1.12)
 			miss_rest=.38
 		g.notice("%s   /   %ds"%[TITLES[id],ceili(wait(id))],1.1)
+		return
+	if g.invisible:
+		sight()
+		if g.sue.invoke(id):
+			spell_count+=1
+			last_spell=id
+			recharge[id]=COOLDOWNS[id]
+			sfx.ui("sue_accept",.41,1.2)
 		return
 	var fresh=not (id=="gravity" and arts.gravity>0.) and not (id=="portal" and arts.flow>0)
 	sight()
@@ -191,6 +217,7 @@ func reset_arts():
 	world.reset()
 	arts.reset()
 	weaving.clear()
+	g.sue.reset()
 
 ## A fight retry keeps the equipped spell and the world it was cast in.
 func reset_for_retry():
@@ -253,6 +280,7 @@ func setup(main):
 	weaving=preload("res://weaving.gd").new()
 	weaving.setup(g)
 
+const SHOT_REACH:=170.
 var sight_reach=170.
 
 func mana()->Vector3:
@@ -280,20 +308,26 @@ func sight()->bool:
 	sight_reach=dist
 	return true
 
-func target(skill:int,limit=100.):
+func target(skill:int,limit=100.,attackers_only:=false):
 	var origin=g.camera.global_position
 	var best=null
 	var score=100000.
-	for a in pop.targets:
+	var line:Vector3=aim_dir
+	var deep:=minf(limit,88.)+16.
+	for a:Node3D in pop.targets:
+		# cheap test first: most of the street is behind her, too far off or well beside the reticle
+		var rough:Vector3=a.position-origin
+		var along:=rough.dot(line)
+		if along<-4. or along>deep:continue
+		var off:=rough.length_squared()
+		if off>9025. or off-along*along>256.:continue
 		if a.world_hold or a.sinking:continue
+		if attackers_only and !(a.hostile or a.war):continue
 		if !a.visible and !(skill==10 and a.broken):continue
 		if a.broken and skill!=10:continue
 		if skill in [6,7] and a.kind!="person":continue
 		if a.kind=="boss" and skill in [2,10]:continue # too much of it to lift or remake
 		if skill==10 and a.kind=="person":continue
-		# cheap test first: most of the street is behind her or too far off
-		var rough:Vector3=a.position-origin
-		if rough.dot(aim_dir)<-4. or rough.length_squared()>9025.:continue
 		var offset=mid(a)-origin
 		var d=offset.dot(aim_dir)
 		if d<1.5 or d>minf(limit+1.,88.):continue
@@ -409,7 +443,7 @@ func activate(skill:int,action="cast"):
 			hold_action=action
 			grab=a
 			grip_distance=10.2
-			if skill==1:sfx.cue("pulse",src,.47*SHOT_WINDUP_GAIN,.93)
+			if skill==1:sfx.cue("wanda_ignite",src,.69*SHOT_WINDUP_GAIN)
 			else:sfx.cue("grip",src,.73,.86 if grab.kind=="car" else 1.)
 			if grab:
 				arts.detach(grab)
@@ -427,7 +461,7 @@ func activate(skill:int,action="cast"):
 			recharge.push=PUSH_REST
 			sfx.cue("repulse",src,.98,.87 if awake>0. else 1.)
 			weaving.scatter()
-			impact(src,17.*blast_factor,42.*blast_factor,1.75)
+			impact(src,17.*blast_factor,42.*blast_factor,1.75,Vector3.ZERO,false,false,BossBlast.REPULSE)
 			fx.wave(src,23.*blast_factor,fx.LILAC,.85)
 			fx.surge(src,8.*blast_factor)
 			if vortex>0 and src.distance_to(hole)<28.:
@@ -471,6 +505,7 @@ func activate(skill:int,action="cast"):
 			sfx.cue("storm",src,.91)
 			thunder_rest=maxf(thunder_rest,1.6)
 			storm=10.
+			storm_boss_rest=0.
 			strike=0.
 			storm_center=Vector3(src.x,1.,src.z)
 			cloud_height=maxf(27.,src.y+20.)
@@ -591,12 +626,22 @@ func shoot(pos:Vector3,big:bool,seek=null):
 	fx.kick=maxf(fx.kick,.12 if big else .024)
 	g.punch=maxf(g.punch,4. if big else .7)
 
+# Use the storm's footprint so a hovering boss can attract a bolt too.
+func _storm_boss()->Vector3:
+	var b=g.wanted.boss
+	if storm_boss_rest>0. or !b.unit or !b.vulnerable():return Vector3.INF
+	var at:Vector3=b.core()
+	if Vector2(at.x-storm_center.x,at.z-storm_center.z).length()>STORM_REACH:return Vector3.INF
+	if at.y>cloud_height+STORM_REACH or g.trace(Vector3(at.x,maxf(cloud_height,at.y+1.),at.z),at):return Vector3.INF
+	return at
+
 ## way is the direction of the shot. What it hits is sent along it. A blast without one lifts everything around it.
-func impact(pos:Vector3,radius:float,push:float,weight:float,way:=Vector3.ZERO,charged:=false,bolt:=false):
+func impact(pos:Vector3,radius:float,push:float,weight:float,way:=Vector3.ZERO,charged:=false,bolt:=false,boss_blast:=BossBlast.NORMAL):
 	if g.wanted.doom:g.wanted.doom.blast_contact(pos,radius,weight)
 	var center=pos
 	if center.y<.2:center.y=.2
-	if charged:fx.erupt(center,radius,weight)
+	if g.invisible:g.sue.look.hit(center,radius,way,weight)
+	elif charged:fx.erupt(center,radius,weight)
 	elif bolt:fx.snap(center,radius,weight)
 	else:fx.blast(center,radius,fx.CRIMSON,weight)
 	var near=center.distance_to(g.camera.global_position)
@@ -612,7 +657,20 @@ func impact(pos:Vector3,radius:float,push:float,weight:float,way:=Vector3.ZERO,c
 		var near_=maxf(0.,d.length()-(girth(a) if a.kind in ["heli","boss"] else 0.))
 		if near_>radius:continue
 		var factor=1.-near_/radius
-		if a.kind=="prop" and push*factor>10.:pop.shatter(a)
+		if a.kind=="boss" and boss_blast!=BossBlast.NORMAL:
+			var b=g.wanted.boss
+			if a!=b.unit or !b.vulnerable():continue
+			var lightning:=boss_blast==BossBlast.STORM
+			if lightning:
+				# Adjacent splash and awakened strikes share the same limit.
+				if storm_boss_rest>0.:continue
+				storm_boss_rest=STORM_REHIT
+			var away:Vector3=mid(a)-(mana() if lightning else center)
+			away.y=0.
+			if away.is_zero_approx():away=Vector3.FORWARD.rotated(Vector3.UP,g.yaw)
+			var scale:float=.5+.5*factor
+			b.spell_hit(away.normalized()*(10. if lightning else 20.)*scale,(8. if lightning else 40.)*scale)
+		elif a.kind=="prop" and push*factor>10.:pop.shatter(a)
 		else:
 			for j in range(field_units.size()-1,-1,-1):
 				if field_units[j][0]==a:field_units.remove_at(j)
@@ -828,7 +886,8 @@ func step(dt:float,real_dt:float):
 		var palm=g.hero.hand(false)
 		if building and charge==1.:
 			var gain:=.46*SHOT_WINDUP_GAIN if cast==1 else .46
-			sfx.cue("spark",palm,gain,.88 if grab else 1.18)
+			if cast==1:sfx.cue("wanda_ready",palm,gain)
+			else:sfx.cue("spark",palm,gain,.88 if grab else 1.18)
 		if slab:
 			weaving.slab_hold(dt)
 		elif grab:
@@ -866,6 +925,7 @@ func step(dt:float,real_dt:float):
 					pop.impulse(a,Vector3(randf_range(-3,3),randf_range(3.,6.),randf_range(-3,3)))
 	if storm>0.:
 		storm-=dt
+		storm_boss_rest=maxf(0.,storm_boss_rest-dt)
 		strike-=dt
 		var sky=Vector3(storm_center.x,cloud_height,storm_center.z)
 		for i in (10 if fx.quality>0 else 6):
@@ -883,10 +943,13 @@ func step(dt:float,real_dt:float):
 			strike=randf_range(.29,.61) if awake<=0. else .2
 			var target_pos=storm_center+Vector3(randf_range(-23,23),0.,randf_range(-23,23))
 			target_pos.y=g.city.roof_at(target_pos)+.32
-			if randf()<.67:
+			var boss_pos:=_storm_boss()
+			if boss_pos!=Vector3.INF:
+				target_pos=boss_pos
+			elif randf()<.67:
 				var nearest=18.
 				for a in pop.targets:
-					if a.broken or a.sinking or !a.visible:continue
+					if a.broken or a.sinking or !a.visible or a.kind=="boss":continue
 					var d=mid(a).distance_to(target_pos)
 					if d<nearest:
 						nearest=d
@@ -895,7 +958,7 @@ func step(dt:float,real_dt:float):
 			fx.lightning(source,target_pos,.36,fx.CRIMSON,.44)
 			fx.lightning(source,target_pos,.09,fx.GOLD,.3)
 			fx.spire(target_pos,2.3*blast_factor,8.,fx.CRIMSON,.62)
-			impact(target_pos,7.6*blast_factor,27.,1.25)
+			impact(target_pos,7.6*blast_factor,27.,1.25,Vector3.ZERO,false,false,BossBlast.STORM)
 			sfx.cue("strike",target_pos,.64 if awake>0. else .77)
 			# Each arc cracks at the impact. Space out the low rolling tails.
 			if thunder_rest<=0.:

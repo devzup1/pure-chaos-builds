@@ -47,10 +47,13 @@ func vehicle_hit(b,a,old:Vector3)->bool:
 	b.g.sound.cue("blast",point,1.08,.82)
 	return true
 
+func current_resistance(age:float)->float:
+	return clampf(resistance-maxf(0.,age-last_heavy-3.)*.2,0.,.6)
+
 func hit(b,v:Vector3,direct:bool)->float:
 	var gap:float=b.age-last_heavy
+	resistance=current_resistance(b.age)
 	last_heavy=b.age
-	resistance=clampf(resistance-maxf(0.,gap-3.)*.2,0.,.6)
 	var scale:=1.-resistance
 	resistance=minf(.6,resistance+.3)
 	if !direct or state!=READY or gap<3.6 or scale<.7:

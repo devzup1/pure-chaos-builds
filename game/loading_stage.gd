@@ -4,10 +4,11 @@ extends SubViewportContainer
 ## so all a weak graphics card has to draw is the figure. The poses are packed as turns away from the rest pose
 ## and fit every outfit. A world of its own: nothing in the city can touch it.
 const POSES:=preload("res://assets/loading_poses.res")
-const LENS:=26.
-const SPOT:=.15 # how far left of the middle the figure stands, as a part of the picture's width
+var lens:=26.
+var spot:=.15 # how far left of the middle the figure stands, as a part of the picture's width
 # tall: metres from top to bottom of the picture. drop: from the head to its middle. turn, low: where the lens stands, in degrees. edge: how strong the lamps behind are.
 const CAST:={
+	sue={tint=Color("3dcaff"),key=Color("fff1e0"),fill=Color("6aacf4"),haze=Color("1076bd"),tall=1.02,drop=.13,turn=-13.,low=-7.,drift=Vector3(.35,.85,.45),gain=1.1,edge=.85},
 	wanda={tint=Color("ff2036"),key=Color("ffd9c2"),fill=Color("7d8fd0"),haze=Color("a03038"),tall=.78,drop=.065,turn=30.,low=-7.,drift=Vector3(.15,1.1,.5),gain=1.,edge=.55},
 	doom={tint=Color("22e06c"),key=Color("dfe8f2"),fill=Color("6f8fae"),haze=Color("3f7f60"),tall=1.03,drop=.19,turn=27.,low=-10.,drift=Vector3(.1,.8,.3),gain=1.,edge=1.},
 	hulk={tint=Color("ff7a2a"),key=Color("dce6f5"),fill=Color("6d86b8"),haze=Color("a06a40"),tall=2.02,drop=.33,turn=28.,low=-11.,drift=Vector3(1.4,1.5,.5),gain=1.,edge=1.}}
@@ -24,9 +25,11 @@ var middle:=Vector3.ZERO
 var rim:SpotLight3D
 var orb:MeshInstance3D
 var glow:OmniLight3D
+var shards:=[]
 
 func show_one(name_:String,skin:int,quality:int):
 	who=name_
+	if who=="sue":lens=36. # wide and close, so the arm she throws out comes at the lens
 	var c:Dictionary=CAST[who]
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	stretch=true
@@ -37,9 +40,9 @@ func show_one(name_:String,skin:int,quality:int):
 	add_child(view)
 	view.add_child(unit)
 	view.add_child(cam)
-	clip=POSES.get_animation(who)
+	clip=POSES.get_animation("wanda" if who=="sue" else who)
 	match who:
-		"wanda":
+		"wanda","sue":
 			rig=preload("res://hero.gd").new()
 			unit.add_child(rig)
 			rig.build(skin)
@@ -66,19 +69,41 @@ func show_one(name_:String,skin:int,quality:int):
 	_lights(c,quality)
 	_cinders(c)
 	_frame()
+	if who=="sue":
+		for i in 12:_pose(1./30.) # her eyes are on the lens from the first picture
 
 func _head()->Vector3:
-	var i:int=rig.outfit.bones.head if who=="wanda" else sk.find_bone("Head" if who=="doom" else "head.x_014")
+	var i:int=rig.outfit.bones.head if who in ["wanda","sue"] else sk.find_bone("Head" if who=="doom" else "head.x_014")
 	return sk.to_global(sk.get_bone_global_pose(i).origin)
 
 func _magic(c:Dictionary):
 	orb=MeshInstance3D.new()
 	orb.mesh=SphereMesh.new()
 	var mat:=ShaderMaterial.new()
-	mat.shader=preload("res://doom_orb.gdshader")
+	mat.shader=preload("res://shaders/force_shell.gdshader") if who=="sue" else preload("res://doom_orb.gdshader")
 	mat.set_shader_parameter("noise_lut",ImageTexture.create_from_image(preload("res://assets/fx_noise.res")))
 	mat.set_shader_parameter("aura",c.tint)
 	mat.set_shader_parameter("power",1.2)
+	if who=="sue":
+		orb.mesh.radial_segments=96
+		orb.mesh.rings=48
+		orb.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mat.set_shader_parameter("bend",2.)
+		var cut:ArrayMesh=preload("res://sue_fx.gd").new()._crystal()
+		for i in 9:
+			var chip:=MeshInstance3D.new()
+			chip.mesh=cut
+			chip.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var glass:=ShaderMaterial.new()
+			glass.shader=preload("res://shaders/force_spike.gdshader")
+			glass.set_shader_parameter("noise_lut",mat.get_shader_parameter("noise_lut"))
+			glass.set_shader_parameter("aura",c.tint)
+			glass.set_shader_parameter("power",1.)
+			glass.set_shader_parameter("grown",1.)
+			glass.set_shader_parameter("heat",.25)
+			chip.material_override=glass
+			view.add_child(chip)
+			shards.append(chip)
 	orb.material_override=mat
 	view.add_child(orb)
 	glow=OmniLight3D.new()
@@ -121,7 +146,7 @@ func _place(c:Dictionary,quality:int):
 	cam.environment=env
 	var back:=MeshInstance3D.new()
 	back.mesh=QuadMesh.new()
-	back.mesh.size=Vector2(2.3333,1.)*2.*14.*tan(deg_to_rad(21.))
+	back.mesh.size=Vector2(2.3333,1.)*2.*14.*tan(deg_to_rad(21.))*(2.2 if who=="sue" else 1.)
 	back.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mat:=ShaderMaterial.new()
 	mat.shader=preload("res://shaders/loading_place.gdshader")
@@ -200,6 +225,26 @@ func _pose(dt:float):
 	time+=dt
 	var t:=fposmod(time,clip.length)
 	var hip:=clip.position_track_interpolate(0,t)
+	if who=="sue":
+		rig.glare=.9+.1*sin(time*1.5) # it tightens as she pushes
+		rig.animate(dt,Vector3(3.*sin(time*.7),0.,-11.-4.*sin(time*.9)),true,false,0.,preload("res://sue_moves.gd").SHIELD,.5-.5*cos(time*1.5),false,false,false)
+		# the shield stands between her palm and the lens, and the splinters race round it
+		var palm:Vector3=rig.hand(true)
+		var out:=_way(CAST[who].turn,-4.)
+		orb.position=palm+out*.13
+		orb.scale=Vector3(.35,.35,.15)*(1.+.02*sin(time*2.3))
+		orb.basis=Basis.looking_at(-out,Vector3.UP).scaled_local(orb.scale)
+		glow.position=palm+out*.1
+		glow.light_energy=.22+.05*sin(time*2.3)
+		for i in shards.size():
+			var a:=time*(.75+.07*(i%3))+i*TAU/shards.size()
+			var r:=.5+.13*(i%3)
+			var lean:=Basis(out,-.5)*Basis(Vector3.UP.cross(out).normalized(),.35)
+			var ring:=Basis.looking_at(-out,Vector3.UP)
+			var at:=Vector3(cos(a)*r*1.5,-.06-sin(a)*r*.5,sin(a+.3)*.5)
+			var ahead:=Vector3(-sin(a)*r*1.5,-cos(a)*r*.5,cos(a+.3)*.5).normalized()
+			shards[i].transform=Transform3D(lean*ring*Basis.looking_at(ahead,Vector3.UP).scaled_local(Vector3.ONE*(.2+.07*(i%4))),middle+lean*ring*at)
+		return
 	if who=="wanda":
 		_wear(hip,t,dt)
 		return
@@ -252,8 +297,10 @@ func _wear(hip:Vector3,t:float,dt:float):
 ## A slow orbit about the figure, who keeps the same place in the picture whatever the shape of the window.
 func _frame():
 	var c:Dictionary=CAST[who]
-	cam.fov=LENS
-	var far:float=c.tall*.5/tan(deg_to_rad(LENS*.5))
+	cam.fov=lens
+	var far:float=c.tall*.5/tan(deg_to_rad(lens*.5))
 	cam.look_at_from_position(middle+_way(c.turn+6.*sin(time*.16),c.low+1.2*sin(time*.11))*far*(1.+.02*sin(time*.13)),middle)
-	cam.h_offset=c.tall*SPOT*maxf(size.x/maxf(size.y,1.),1.)
+	if who=="sue":cam.rotate_object_local(Vector3.FORWARD,.13+.03*sin(time*.5))
+	cam.h_offset=c.tall*spot*maxf(size.x/maxf(size.y,1.),1.)
+	if who=="sue":rig.watch=cam.get_camera_transform().origin # the sideways shift moves the lens itself
 	rim.light_energy=11.*c.edge*c.tall*c.tall*(1.+.07*sin(time*7.1)*sin(time*2.3))

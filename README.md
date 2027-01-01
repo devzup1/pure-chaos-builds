@@ -1,9 +1,9 @@
 # Pure Chaos
 
-Fly through Starlake as Scarlet Witch in a 3D action sandbox. Hurl cars with telekinesis, bring down buildings with chaos magic, and take on Hulk or Doctor Doom.
+Fly through Starlake as Scarlet Witch or Invisible Woman. Wield chaos magic, vanish from sight, or lift and throw entire buildings.
 
-- **Sandbox** lets you explore the city and experiment with Wanda’s powers.
-- **Combat** sends increasingly powerful enemies your way as you cause more destruction, culminating in a showdown with your chosen boss.
+- **Sandbox** lets you explore the city and experiment with either hero’s powers.
+- **Combat** pits both heroes against escalating waves of law enforcement. Scarlet Witch can also take on Hulk or Doctor Doom.
 
 ## Install on Windows
 

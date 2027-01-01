@@ -56,6 +56,7 @@ var yaw:=0.
 var lean:=0.                 # tumbling, about the middle of the body
 var grounded:=true
 var poise:=0.                # cannot be thrown again while this runs
+var spell_push:=Vector3.ZERO
 var soaked:=0.               # just been in the bay: until this runs out no blow can put him there again
 var drags:=false             # whether the last catch was dragged along the road
 var last:=""
@@ -138,7 +139,7 @@ func hide():
 	if g and g.fx:
 		g.fx.haze=1.
 		g.fx.stage=null
-		g.shock.tint=g.shock.CHAOS
+		g.shock.tint=g.sue.BLUE if g.invisible else g.shock.CHAOS
 		_loud=0.
 		_deafen(0.)
 		g.city.stage=Vector3.INF
@@ -150,6 +151,7 @@ func hide():
 	on=false
 	scene=""
 	life=FULL
+	spell_push=Vector3.ZERO
 	soaked=0.
 	if holding:_let_go(Vector3.ZERO)
 	if item and is_instance_valid(item) and item.world_hold==4:item.world_hold=0
@@ -628,6 +630,10 @@ func tick(dt:float):
 	if scene=="arrive":_arrival(dt)
 	elif scene=="end":_ending(dt)
 	else:
+		if spell_push!=Vector3.ZERO:
+			if grounded and state not in ["hurled","down","sunk","cling"]:
+				spell_push=_skid(spell_push,dt,40.)
+			else:spell_push=Vector3.ZERO
 		_think(dt*quick)
 		if fighting():
 			_missiles(dt)
@@ -1421,15 +1427,17 @@ func _land():
 ## The last impact leaves him sliding on his back. A wall or the edge of
 ## the quay stops the slide; on open pavement it dies away before he rises.
 func _slide(dt:float):
-	var movement:Vector3=plan.slide*dt
+	plan.slide=_skid(plan.slide,dt,SLIDE_DRAG)
+
+func _skid(speed:Vector3,dt:float,drag:float)->Vector3:
+	var movement:Vector3=speed*dt
 	var next:=unit.position+movement
 	var low:=unit.position+Vector3.UP*.7
 	if _dry(next)<7. or g.trace(low,low+movement+movement.normalized()*1.5) or absf(_floor(next)-unit.position.y)>.5:
-		plan.slide=Vector3.ZERO
-		return
+		return Vector3.ZERO
 	unit.position=next
-	plan.slide=plan.slide.move_toward(Vector3.ZERO,SLIDE_DRAG*dt)
 	if rng.randf()<dt*22.:g.fx.dust(unit.position+Vector3.UP*.1,1.2,1)
+	return speed.move_toward(Vector3.ZERO,drag*dt)
 
 # ---- the grab ----
 
@@ -1660,7 +1668,22 @@ func _let_go(push:Vector3):
 
 # ---- being hit ----
 
-## Everything the hero does to it arrives here. Bolts chip; strong hits send it through the block.
+func vulnerable()->bool:
+	return fighting() and life>0. and unit.visible and !unit.world_hold and state!="sunk"
+
+# A short skid leaves the current attack intact. Poise prevents a second launch.
+func spell_hit(push:Vector3,damage:float):
+	if !vulnerable():return
+	if poise>0. or state in ["hurled","down","cling"]:
+		damage*=.5
+		push*=.35
+	if state not in ["hurled","down","cling"]:
+		if grounded:spell_push=(spell_push+push).limit_length(20.)
+		elif poise<=0.:vel+=push
+	rig.jar(push*.6)
+	_take_hit(damage)
+
+## Bolts chip; strong hits send it through the block.
 func struck(v:Vector3):
 	if !fighting() or unit.damage_cd>g.seconds or state=="sunk":return
 	unit.damage_cd=g.seconds+.07
@@ -1669,21 +1692,22 @@ func struck(v:Vector3):
 	# a hit on its middle has no direction of its own: send it away from her
 	if (v*FLAT).length()<force*.35:v=(((unit.position-g.body.position)*FLAT).normalized()*.9+Vector3.UP*.42)*force
 	var harm_:=clampf(force*1.75,24.,95.) if heavy else 3.6
-	life-=harm_
 	rig.jar(v.limit_length(40.)*(.6 if heavy else .35))
 	if heavy:
 		g.fx.blast(core(),3.2,GAMMA,.6)
 		_shards(core(),7)
 		g.sound.cue("masonry",core(),.9,.8)
 	elif rng.randf()<.35:_shards(core(),1)
-	if life<=0.:
-		life=0.
-		finish()
-		return
-	wrath.hurt(harm_)
+	_take_hit(harm_)
+	if life<=0.:return
 	if !heavy or poise>0. or state=="hurled":return
 	if state=="down" and clock>.9:return
 	throw_back(v.normalized()*clampf(force*1.25,30.,62.))
+
+func _take_hit(amount:float):
+	life=maxf(0.,life-amount)
+	if life<=0.:finish()
+	else:wrath.hurt(amount)
 
 ## The same push, turned until it no longer ends in the bay.
 func _inland(from:Vector3,push:Vector3,reach:float)->Vector3:
